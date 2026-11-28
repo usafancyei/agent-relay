@@ -69,6 +69,8 @@ with state.open("a") as log:
 tty.setraw(0)
 if name == "codex":
     os.write(1, b"\x1b[?1049h\x1b[>1u")
+elif name == "claude":
+    os.write(1, b"older-primary-row\r\n" * 48)
 os.write(1, f"<ready-{name}>".encode())
 draft = bytearray()
 probes = 0
@@ -119,6 +121,20 @@ class IntegrationTests(unittest.TestCase):
     def command(self, source, *args):
         return ["zsh", "-fc", 'source "$1"; shift; "$@"', "fixture",
                 str(self.path / "shell/session-ref.zsh"), source, *args]
+
+    def wait_for_exit(self, proc, master):
+        # OpenSSH drains the local tty before restoring its attributes.
+        deadline = time.monotonic() + 5
+        while proc.poll() is None and time.monotonic() < deadline:
+            if select.select([master], [], [], 0.1)[0]:
+                try:
+                    if not os.read(master, 65536):
+                        break
+                except OSError as exc:
+                    if exc.errno != errno.EIO:
+                        raise
+                    break
+        self.assertEqual(proc.wait(timeout=1), 23)
 
     def test_piped_calls_preserve_separator_arguments_and_status(self):
         args = ["--", "--version", "a b", ""]
@@ -192,7 +208,7 @@ class IntegrationTests(unittest.TestCase):
             if source == "codex":
                 self.assertEqual(data.count(b"READY"), 2)
                 self.assertEqual(data.count(b"\x1b[?1049h"), 1)
-            self.assertEqual(proc.wait(timeout=2), 23)
+            self.wait_for_exit(proc, master)
         finally:
             os.close(master)
             if proc.poll() is None:
@@ -257,6 +273,8 @@ class IntegrationTests(unittest.TestCase):
             expect(b"\\cl")
             os.write(master, b"aude\r")
             expect(b"<ready-claude>")
+            os.write(master, b" \\\x1b[5~")
+            self.assertEqual(expect(b"<ready-claude>").count(b"older-primary-row"), 48)
             (self.path / "go").touch()
             until = time.monotonic() + 5
             while not (self.path / "done").exists() and time.monotonic() < until:
@@ -273,7 +291,14 @@ class IntegrationTests(unittest.TestCase):
             os.write(master, b" \\agy\r")
             expect(b"<ready-agy>")
             os.write(master, b"B\x1f")
-            expect(b"<background-done>")
+            recent = expect(b"<background-done>")
+            self.assertLess(len(recent), 8192, "automatic switch replayed off-screen output")
+            os.write(master, b" \\\x1b[5~")
+            hint = expect("全屏界面请使用 CLI 自带的历史功能".encode())
+            self.assertLess(len(hint), 8192, "alternate-screen history was sent over the PTY")
+            os.write(master, b"\x1b")
+            # Wait for the picker to consume Escape before continuing the cycle.
+            expect(b"\x1b[?25h")
             os.write(master, b"\x1b[27;5;47~")
             expect(b"<ready-claude>")
             os.write(master, b"\x1b[47;5:1u\x1b[47;5:2u\x1b[47;5:3u")
@@ -296,7 +321,9 @@ class IntegrationTests(unittest.TestCase):
             os.write(master, b"\x1c")
             draft("claude", b"A" + paste + b"edited")
             # A named switch starts a new cycle from the actual activation history.
-            os.write(master, b" \\codex\r")
+            os.write(master, b" \\codex\x1b[5~")
+            expect("全屏界面请使用 CLI 自带的历史功能".encode())
+            os.write(master, b"\r")
             draft("codex", original)
             os.write(master, b"\x1c")
             draft("claude", b"A" + paste + b"edited")
@@ -313,18 +340,7 @@ class IntegrationTests(unittest.TestCase):
             draft("agy", b"B\x1f")
             os.write(master, b"\x04")
             expect(b"<ended-agy>")
-            # OpenSSH drains the local tty before restoring its attributes.
-            deadline = time.monotonic() + 5
-            while proc.poll() is None and time.monotonic() < deadline:
-                if select.select([master], [], [], 0.1)[0]:
-                    try:
-                        if not os.read(master, 65536):
-                            break
-                    except OSError as exc:
-                        if exc.errno != errno.EIO:
-                            raise
-                        break
-            self.assertEqual(proc.wait(timeout=1), 23)
+            self.wait_for_exit(proc, master)
         finally:
             os.close(master)
             if proc.poll() is None:

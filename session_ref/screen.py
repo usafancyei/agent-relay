@@ -1,6 +1,9 @@
 """Track replayable drawing and input modes for each child terminal."""
 
+import codecs
 import re
+
+from .viewport import compact_frame
 
 
 MODES = re.compile(rb"\x1b\[\?([0-9;]+)([hl])")
@@ -24,7 +27,14 @@ C1_CONTROLS = dict.fromkeys(range(0x80, 0xa0))
 
 
 def frame_bytes(frame):
-    return frame.decode("utf-8", errors="replace").translate(C1_CONTROLS).encode()
+    if frame.isascii():
+        return bytes(frame)
+    text = frame.decode("utf-8", errors="replace")
+    # Every UTF-8 encoding of a C1 control starts with C2. Normal CJK frames
+    # need no per-character translation after decoding.
+    if b"\xc2" in frame:
+        text = text.translate(C1_CONTROLS)
+    return text.encode()
 
 
 def private_mode(flag, enabled):
@@ -38,6 +48,7 @@ class Screen:
         self.primary = bytearray()
         self.history = None
         self.complete = True
+        self.primary_truncated = False
         self.pending = b""
         self.string = False
         self.modes = {}
@@ -47,10 +58,15 @@ class Screen:
         self.modify_keys = 0
         self.child_paste = False
         self.queries = bytearray()
+        self.frames = {}
 
     @property
     def keyboard(self):
         return self.alternate_keyboard if self.alternate else self.primary_keyboard
+
+    @property
+    def needs_redraw(self):
+        return not self.complete or (not self.alternate and self.primary_truncated)
 
     def remember(self, data):
         frame = self.history if self.alternate else self.primary
@@ -62,18 +78,24 @@ class Screen:
             # an alternate-screen application has lost its complete frame.
             if self.alternate:
                 self.complete = False
+            else:
+                self.primary_truncated = True
+            self.frames.pop(self.alternate, None)
             start = len(frame) - LIMIT // 2
             newline = frame.find(b"\n", start)
             if newline >= 0:
                 start = newline + 1
             else:
                 escape = frame.rfind(b"\x1b", 0, start)
-                token = DRAW.match(frame, escape) if escape >= 0 else None
+                token = (DRAW.match(frame, escape) or MODES.match(frame, escape)) if escape >= 0 else None
                 if token and start < token.end():
                     start = token.end()
+            wrap = frame.rfind(b"\x1b[?7", 0, start)
+            wrap_mode = frame[wrap:wrap + 5] if wrap >= 0 else b""
             del frame[:start]
             while frame and 0x80 <= frame[0] <= 0xbf:
                 del frame[:1]
+            frame[:0] = wrap_mode
 
     def mode(self, token):
         match = MODES.fullmatch(token)
@@ -83,14 +105,19 @@ class Screen:
                 if flag in (b"47", b"1047", b"1049"):
                     if self.alternate != enabled:
                         self.history = bytearray() if enabled else None
+                        self.frames.pop(True, None)
                         self.complete = True
                         self.alternate = enabled
+                        if 7 in self.modes:
+                            self.remember(private_mode(7, self.modes[7]))
                 elif flag == b"2004":
                     self.child_paste = enabled
                 elif flag and len(flag) < 6 and int(flag) in INPUT_MODES:
                     self.modes[int(flag)] = enabled
                     if flag == b"25":
                         self.cursor_visible = enabled
+                    elif flag == b"7":
+                        self.remember(private_mode(7, enabled))
         elif match := KEYBOARD.fullmatch(token):
             value = int(match[2] or b"0") if len(match[2]) < 6 else 0
             if match[1] == b"<":
@@ -140,9 +167,20 @@ class Screen:
                         continue
                     if raw == b"\x1b[2J" and self.alternate and not self.complete:
                         self.history = bytearray()
+                        self.frames.pop(True, None)
                         self.complete = True
+                        if 7 in self.modes:
+                            self.remember(private_mode(7, self.modes[7]))
                 elif (raw[0] < 32 and raw not in (b"\r", b"\n", b"\t", b"\b")) or raw == b"\x7f":
                     continue
+                elif pos == len(data) and raw[-1] >= 128:
+                    # Like a split CSI, an unfinished glyph must follow the
+                    # restored snapshot so the next PTY read can complete it.
+                    tail = raw[-4:]
+                    _, consumed = codecs.utf_8_decode(tail, "replace", False)
+                    self.pending = tail[consumed:]
+                    if self.pending:
+                        raw = raw[:-len(self.pending)]
                 self.remember(raw)
             else:
                 # A read may split a CSI or charset selection anywhere.
@@ -151,18 +189,31 @@ class Screen:
                     break
                 pos += 1
 
-    def replay(self):
+    def drawing(self, alternate, size):
+        data = self.history if alternate else self.primary
+        if not data:
+            return b""
+        if size is None:
+            return frame_bytes(data)
+        cached = self.frames.get(alternate)
+        if cached and cached[:2] == (size, len(data)):
+            return cached[2]
+        frame = compact_frame(frame_bytes(data), size)
+        self.frames[alternate] = (size, len(data), frame)
+        return frame
+
+    def replay(self, size=None):
         if self.history is not None and self.complete:
-            return frame_bytes(self.history)
+            return self.drawing(True, size)
         return None
 
-    def restore(self):
-        frame = RESET_FRAME + frame_bytes(self.primary)
+    def restore(self, size=None):
+        frame = RESET_FRAME + self.drawing(False, size)
         frame += keyboard_modes(self.primary_keyboard, True)
         if self.alternate or self.alternate_keyboard != [0]:
             frame += b"\x1b[?1049h" + keyboard_modes(self.alternate_keyboard, True)
             if self.alternate:
-                frame += RESET_FRAME + frame_bytes(self.history or b"")
+                frame += RESET_FRAME + self.drawing(True, size)
             else:
                 frame += b"\x1b[?1049l"
         return frame + self.input_modes(True)

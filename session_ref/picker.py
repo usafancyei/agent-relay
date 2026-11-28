@@ -22,6 +22,7 @@ class SwitchCommand:
         self.letters = []
         self.name = ""
         self.error = ""
+        self.with_history = False
 
     @property
     def raw(self):
@@ -29,8 +30,12 @@ class SwitchCommand:
 
     def input(self, token):
         """Return a target name on Enter, or literal bytes when leaving the prompt."""
+        self.with_history = False
         if key_transition(token):
             return None
+        if navigation_key(token) == b"\x1b[5~" and (not self.name or self.name in SOURCES):
+            self.with_history = True
+            return self.name
         code = reported_key(token)
         if code is None and len(token) == 1:
             code = token[0]
@@ -73,7 +78,7 @@ class SwitchCommand:
     def render(self, size):
         rows, cols = size
         lines = ["切换 CLI    codex / claude / agy", "\\" + self.name,
-                 self.error or "Enter 切换    Esc 取消"]
+                 self.error or "Enter 切换    Page Up 回放缓存    Esc 取消"]
         return b"\x1b[H\x1b[J" + "\r\n".join(clip(line, cols) for line in lines[:rows]).encode()
 
     def close(self):

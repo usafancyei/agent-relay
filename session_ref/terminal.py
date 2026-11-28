@@ -113,7 +113,10 @@ class Terminal:
                 result = command.input(self.keys.trigger_key if token is None else token)
             self.dirty = True
             if isinstance(result, str):
-                self.switch(result)
+                if command.with_history:
+                    self.switch(result, history=True)
+                else:
+                    self.switch(result)
             elif result is not None:
                 if result == b"" and token and (token in (b"\x1b", b"\x1b\r", b"\x1b\n") or reported_key(token) == 27):
                     self.cancel_until = time.monotonic() + 0.08
@@ -142,7 +145,7 @@ class Terminal:
         self.picker = picker
         self.keys.selecting = True
         if self.screen.alternate:
-            self.saved_frame = self.screen.replay()
+            self.saved_frame = self.screen.replay(self.size)
         else:
             write_all(1, b"\x1b[?1049h")
         write_all(1, RESET_FRAME if self.saved_frame is not None else b"\x1b[0m\x1b[2J\x1b[H")
@@ -184,7 +187,7 @@ class Terminal:
             self.output(bytes(self.deferred))
             self.deferred.clear()
 
-    def attach(self, child, previous):
+    def attach(self, child, previous, *, history=False):
         old = self.screen
         write_all(1, b"\x18" + old.release(overlay=self.picker is not None) + b"\x1b[?25h")
         if self.picker:
@@ -208,7 +211,8 @@ class Terminal:
         self.skip_string = screen.string
         partial = b"" if screen.string else screen.pending
         self.keys.output_tail = partial
-        write_all(1, screen.restore() + ENABLE + screen.queries + partial)
+        size = None if history and not screen.alternate else self.size
+        write_all(1, screen.restore(size) + ENABLE + screen.queries + partial)
         screen.queries.clear()
         self.resize()
 
@@ -267,7 +271,9 @@ class Workspace:
                                  lambda data: self.active.input_queue.extend(data))
         self.terminal.screen = self.active.screen
 
-    def switch(self, source=None, *, direction=CycleDirection.PREVIOUS):
+    def switch(self, source=None, *, direction=CycleDirection.PREVIOUS, history=False):
+        if history and not source:
+            source = next(reversed(self.children))
         if source is None:
             if len(self.children) < 2:
                 return False
@@ -282,8 +288,14 @@ class Workspace:
         else:
             self.cycle_order = ()
         child = self.children.get(source)
+        if history and child is not None and child.screen.alternate:
+            self.terminal.picker.error = "全屏界面请使用 CLI 自带的历史功能，Esc 返回"
+            return
         if child is self.active:
-            self.terminal.dismiss()
+            if history:
+                self.terminal.attach(child, child, history=True)
+            else:
+                self.terminal.dismiss()
             return
         if child is None:
             path = shutil.which(source)
@@ -296,16 +308,17 @@ class Workspace:
                 self.terminal.picker.error = f"无法启动 {source}（{exc.strerror}）"
                 return
             self.children[source] = child
-        self.park(self.active)
+        if self.active.screen.needs_redraw:
+            self.park(self.active)
         self.children.pop(source, None)
         self.children[source] = child
-        self.activate(child)
+        self.activate(child, history=history)
         return True
 
-    def activate(self, child):
+    def activate(self, child, *, history=False):
         previous = self.active
         self.active = child
-        self.terminal.attach(child, previous)
+        self.terminal.attach(child, previous, history=history)
 
     def park(self, child):
         # Restore the actual height on activation to request a full TUI repaint,
@@ -327,7 +340,10 @@ class Workspace:
         elif child is self.active:
             self.terminal.output(data)
         else:
+            needed_redraw = child.screen.needs_redraw
             child.screen.observe(data, child.input_queue.extend)
+            if not needed_redraw and child.screen.needs_redraw:
+                self.park(child)
 
     def reap(self):
         for source, child in list(self.children.items()):
@@ -357,7 +373,7 @@ class Workspace:
             if child is not self.active:
                 if previous != self.terminal.size:
                     child.screen.complete = False
-                self.park(child)
+                    self.park(child)
 
     def input(self, token):
         if self.cycle_order and self.terminal.keys.is_user_input(token):
