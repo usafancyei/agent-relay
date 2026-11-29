@@ -1,5 +1,7 @@
 # session-ref
 
+中文 | [English](README.en.md)
+
 在同一个终端窗口中，跨 **Codex CLI**、**Claude Code** 和 **agy CLI** 快速引用历史会话并无缝切换多个 CLI。
 
 - **跨 CLI 引用会话**：在任意一个 CLI 的草稿中按 `空格 + #`，弹出可搜索的统一会话列表，选中后直接把完整会话 ID 插入草稿，方便让不同 AI 工具接力上下文。
