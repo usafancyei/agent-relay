@@ -1,4 +1,4 @@
-# session-ref
+# agent-relay
 
 [中文](README.md) | English
 
@@ -22,8 +22,8 @@ Reference past sessions across **Codex CLI**, **Claude Code**, and **agy CLI**, 
 ### 1. Clone and install dependencies
 
 ```sh
-git clone https://github.com/usafancyei/session-ref.git
-cd session-ref
+git clone https://github.com/usafancyei/agent-relay.git
+cd agent-relay
 make setup
 ```
 
@@ -35,10 +35,10 @@ make setup
 
 ```sh
 # Recommended: verify each installed source individually (codex / claude / agy)
-./session-ref list --source codex --summary
+./agent-relay list --source codex --summary
 
 # Summarize session counts across all sources (never prints titles or private content)
-./session-ref list --summary
+./agent-relay list --summary
 ```
 
 When summarizing all sources, if any source's binary, SDK, or local index is unavailable, stderr reports the reason for that source and the command exits with status `1`. All other sources remain usable.
@@ -48,20 +48,21 @@ When summarizing all sources, if any source's binary, SDK, or local index is una
 **Try temporarily** (current terminal window only):
 
 ```zsh
-source ./shell/session-ref.zsh
+source ./shell/agent-relay.zsh
 ```
 
 **Enable permanently** (recommended): add the line below to `~/.zshrc` (using your actual checkout path), then run `source ~/.zshrc` or open a new terminal:
 
 ```zsh
-source "/path/to/session-ref/shell/session-ref.zsh"
+source "/path/to/agent-relay/shell/agent-relay.zsh"
 ```
 
-Once configured, run `codex`, `claude`, or `agy` as usual in Terminal, iTerm2, or an IDE integrated terminal. A global `session-ref` command is also provided.
+Once configured, run `codex`, `claude`, or `agy` as usual in Terminal, iTerm2, or an IDE integrated terminal. A global `agent-relay` command is also provided.
 
 - **Already-running CLIs**: Restart them after enabling integration, then use each CLI's built-in `resume` feature to return to your previous session.
 - **Bypass the wrapper temporarily**: Run `command codex`, `command claude`, or `command agy` to invoke the original binary directly.
 - **Remove integration**: Delete the `source` line from `~/.zshrc` and open a new zsh window.
+- **Upgrading from `session-ref`**: Update `~/.zshrc` from `shell/session-ref.zsh` to `shell/agent-relay.zsh`, and rename any `SESSION_REF_TRIGGER` / `SESSION_REF_AGY_DIR` environment variables to `AGENT_RELAY_TRIGGER` / `AGENT_RELAY_AGY_DIR` (legacy variable names are no longer read).
 
 ---
 
@@ -86,7 +87,7 @@ Once configured, run `codex`, `claude`, or `agy` as usual in Terminal, iTerm2, o
 
 ### 1. Reference past sessions in a draft
 
-Inside a `codex`, `claude`, or `agy` prompt launched through `session-ref`:
+Inside a `codex`, `claude`, or `agy` prompt launched through `agent-relay`:
 
 1. Type **ASCII space + `#`** directly to open the searchable session picker in the current terminal.
 2. Type keywords to filter the 5 most recently updated sessions from each source. Matching works across tool names, session titles, project paths, and partial IDs; separate multiple terms with spaces, or paste search text directly.
@@ -103,7 +104,7 @@ Inside a `codex`, `claude`, or `agy` prompt launched through `session-ref`:
 
 #### Launch or switch by name
 
-After starting any CLI in a `session-ref`-enabled terminal, type **ASCII space + backslash `\`**, enter the target CLI name, and press `Enter`:
+After starting any CLI in an `agent-relay`-enabled terminal, type **ASCII space + backslash `\`**, enter the target CLI name, and press `Enter`:
 
 | Input (preceded by an ASCII space) | Switches to on `Enter` |
 | --- | --- |
@@ -140,25 +141,25 @@ For example, after opening Codex, Claude, and agy in order, pressing `Ctrl+/` fr
 
 ### 3. Direct CLI invocation
 
-If you prefer not to modify `~/.zshrc`, or want to inspect sessions from a script, invoke `session-ref` directly (use `./session-ref` if you have not sourced the shell helper):
+If you prefer not to modify `~/.zshrc`, or want to inspect sessions from a script, invoke `agent-relay` directly (use `./agent-relay` if you have not sourced the shell helper):
 
 ```sh
 # Launch an interactive CLI directly (original CLI flags pass through as usual)
-session-ref run codex
-session-ref run claude --resume
-session-ref run agy
+agent-relay run codex
+agent-relay run claude --resume
+agent-relay run agy
 
 # List recent sessions (current project first, newest updated first)
-session-ref list
+agent-relay list
 
 # Group sessions by project
-session-ref list --by-project
+agent-relay list --by-project
 
 # Filter to a single source
-session-ref list --source codex
+agent-relay list --source codex
 
 # Print only per-source session counts (without titles)
-session-ref list --summary
+agent-relay list --summary
 ```
 
 > Non-interactive invocations (such as `--help`, `--version`, `codex exec`, `claude -p`, `agy --prompt`, or redirected stdin/stdout) automatically pass straight through to the underlying CLI without wrapping a PTY.
@@ -167,31 +168,31 @@ session-ref list --summary
 
 After installing and configuring `~/.zshrc` on the remote Mac, connect via `ssh user@mac` and run `codex`, `claude`, or `agy` as normal. The session picker reads sessions belonging to the current user on the remote Mac and renders directly inside your SSH window.
 
-You can also launch a remote CLI or list sessions in a single command from the client (replace `~/session-ref` with your actual checkout path):
+You can also launch a remote CLI or list sessions in a single command from the client (replace `~/agent-relay` with your actual checkout path):
 
 ```sh
 # -t allocates a pseudo-terminal for the remote interactive CLI
-ssh -t user@mac '~/session-ref/session-ref run codex'
+ssh -t user@mac '~/agent-relay/agent-relay run codex'
 
 # Print the remote session list only
-ssh user@mac '~/session-ref/session-ref list'
+ssh user@mac '~/agent-relay/agent-relay list'
 ```
 
 ---
 
 ## Configuration
 
-- **Customize the session picker trigger**: Set the `SESSION_REF_TRIGGER` environment variable to a single printable ASCII character, optionally preceded by one ASCII space (default: `' #'`).
+- **Customize the session picker trigger**: Set the `AGENT_RELAY_TRIGGER` environment variable to a single printable ASCII character, optionally preceded by one ASCII space (default: `' #'`).
 
   ```zsh
   # Trigger on % alone
-  export SESSION_REF_TRIGGER='%'
+  export AGENT_RELAY_TRIGGER='%'
 
   # Trigger on ASCII space followed by %
-  export SESSION_REF_TRIGGER=' %'
+  export AGENT_RELAY_TRIGGER=' %'
   ```
 
-  > Explicitly setting `export SESSION_REF_TRIGGER=' \'` (one ASCII space plus one backslash inside single quotes) gives the session picker priority over the CLI switcher for that sequence.
+  > Explicitly setting `export AGENT_RELAY_TRIGGER=' \'` (one ASCII space plus one backslash inside single quotes) gives the session picker priority over the CLI switcher for that sequence.
 
 - **Disable terminal colors**: Set `NO_COLOR=1` to disable picker color styling.
 
@@ -207,7 +208,7 @@ ssh user@mac '~/session-ref/session-ref list'
 
 On the first `Space + #`, all three sources are queried in parallel so results from faster sources become selectable immediately. Closing the picker allows the in-flight fetch to finish. Reopening within 30 seconds of completion reuses that window's cached results; reopening after 30 seconds displays the cached results immediately while refreshing in the background. If a source fails to refresh, the picker reports the reason and retains that source's previous results. If a reader process fails to start, the next open retries automatically. The cache is released when the window exits.
 
-Listing `agy` sessions runs entirely locally without launching `agy acp`. To point at a custom data directory, set `SESSION_REF_AGY_DIR` to the directory containing the index database and `conversations/`. If the index is missing or uses an incompatible schema, the picker displays an error for that source.
+Listing `agy` sessions runs entirely locally without launching `agy acp`. To point at a custom data directory, set `AGENT_RELAY_AGY_DIR` to the directory containing the index database and `conversations/`. If the index is missing or uses an incompatible schema, the picker displays an error for that source.
 
 - **Limit and ordering**: Both the picker and `list` take the **5 most recently updated** sessions from each of Codex, Claude, and agy—up to **15 sessions** total. Keyword filtering, current-project prioritization, and project grouping all operate within this set. Use `list --summary` to count all sessions per source.
 - **Project grouping**: Git repositories are grouped by their nearest `.git` root (launching from different subdirectories of the same repo maps to one project); non-Git directories use their symlink-resolved absolute path; when Codex is launched with `-C` or `--cd`, that target directory is used.
@@ -223,4 +224,4 @@ make test
 
 `make test` runs the standard-library `unittest` suite covering protocol parsing, split escape sequences, argument forwarding, zsh entry points, combinations of all three CLIs and sources, and concurrent terminal scenarios.
 
-If you change input handling or full-screen restoration logic, perform additional manual checks in both a local terminal and an interactive SSH session: open the picker in the middle of a multi-byte/CJK draft and keep editing after insertion, test `Esc` cancellation, plain `@`, real bracketed paste, window resizing, and multi-CLI switching, and verify data sources with `./session-ref list --summary`.
+If you change input handling or full-screen restoration logic, perform additional manual checks in both a local terminal and an interactive SSH session: open the picker in the middle of a multi-byte/CJK draft and keep editing after insertion, test `Esc` cancellation, plain `@`, real bracketed paste, window resizing, and multi-CLI switching, and verify data sources with `./agent-relay list --summary`.

@@ -16,7 +16,7 @@ import time
 import unittest
 from pathlib import Path
 
-from session_ref.cli import ROOT, SOURCES
+from agent_relay.cli import ROOT, SOURCES
 
 
 CLI = r'''#!/usr/bin/env python3
@@ -111,11 +111,11 @@ sys.exit(23)
 
 class IntegrationTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="session-ref-test-")
+        self.temp = tempfile.TemporaryDirectory(prefix="agent-relay-test-")
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name)
-        shutil.copy2(ROOT / "session-ref", self.path)
-        shutil.copytree(ROOT / "session_ref", self.path / "session_ref",
+        shutil.copy2(ROOT / "agent-relay", self.path)
+        shutil.copytree(ROOT / "agent_relay", self.path / "agent_relay",
                         ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copytree(ROOT / "shell", self.path / "shell")
         sdk = self.path / "claude_agent_sdk"
@@ -129,17 +129,17 @@ class IntegrationTests(unittest.TestCase):
             path.write_text(CLI)
             path.chmod(0o755)
         self.env = dict(os.environ, PATH=str(self.path) + os.pathsep + os.environ["PATH"])
-        self.env.pop("SESSION_REF_TRIGGER", None)
+        self.env.pop("AGENT_RELAY_TRIGGER", None)
         directory = self.path / "agy-data"
         (directory / "conversations").mkdir(parents=True)
         (directory / "conversations" / "agy-ref.db").touch()
         with sqlite3.connect(directory / "conversation_summaries.db") as db:
             db.executescript(Path(__file__).with_name("agy_index.sql").read_text())
-        self.env["SESSION_REF_AGY_DIR"] = str(directory)
+        self.env["AGENT_RELAY_AGY_DIR"] = str(directory)
 
     def command(self, source, *args):
         return ["zsh", "-fc", 'source "$1"; shift; "$@"', "fixture",
-                str(self.path / "shell/session-ref.zsh"), source, *args]
+                str(self.path / "shell/agent-relay.zsh"), source, *args]
 
     def wait_for_exit(self, proc, master):
         # OpenSSH drains the local tty before restoring its attributes.
@@ -164,7 +164,7 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(json.loads(proc.stdout), args)
 
     def test_list_includes_archived_threads_and_untitled_agy(self):
-        proc = subprocess.run(self.command("session-ref", "list"), env=self.env,
+        proc = subprocess.run(self.command("agent-relay", "list"), env=self.env,
                               capture_output=True, text=True, check=True, timeout=5)
         rows = [line.split("\t") for line in proc.stdout.splitlines()]
         self.assertTrue(all(len(row) == 4 for row in rows))
@@ -172,7 +172,7 @@ class IntegrationTests(unittest.TestCase):
         self.assertTrue(all(row[3] == "/demo" for row in rows))
         for sid in ("codex-ref", "old-codex", "agy-ref", "claude-ref"):
             self.assertNotIn(sid, proc.stdout)
-        grouped = subprocess.run(self.command("session-ref", "list", "--by-project"), env=self.env,
+        grouped = subprocess.run(self.command("agent-relay", "list", "--by-project"), env=self.env,
                                  capture_output=True, text=True, check=True, timeout=5)
         self.assertEqual(grouped.stdout, "[/demo]\n" + proc.stdout)
 

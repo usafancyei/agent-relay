@@ -167,7 +167,7 @@ async def pages(client, method, params, key):
 async def codex(limit=DISPLAY_LIMIT_PER_SOURCE):
     async with rpc_process("codex", "app-server") as client:
         await client.call("initialize", {"clientInfo": {
-            "name": "session_ref", "title": "Session Ref", "version": "1"}})
+            "name": "agent_relay", "title": "Agent Relay", "version": "1"}})
         await client.send({"method": "initialized"})
         params = dict(sortKey="updated_at", limit=limit or 100, modelProviders=[],
                       sourceKinds=["cli", "vscode", "appServer"])
@@ -270,7 +270,7 @@ def agy_summaries(path, limit):
 
 
 def agy_rows(limit=DISPLAY_LIMIT_PER_SOURCE):
-    directory = Path(os.environ.get("SESSION_REF_AGY_DIR") or
+    directory = Path(os.environ.get("AGENT_RELAY_AGY_DIR") or
                      Path.home() / ".gemini" / "antigravity-cli").expanduser().absolute()
     try:
         return agy_summaries(directory / "conversation_summaries.db", limit)

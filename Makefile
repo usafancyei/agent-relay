@@ -4,7 +4,7 @@ PYTHON ?= python3
 setup: .venv/.dependencies
 
 .venv/.dependencies: requirements.txt
-	@$(PYTHON) -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else "session-ref requires Python 3.11+")'
+	@$(PYTHON) -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else "agent-relay requires Python 3.11+")'
 	$(PYTHON) -m venv .venv
 	.venv/bin/python -m pip install --no-user --disable-pip-version-check -r requirements.txt
 	@touch $@

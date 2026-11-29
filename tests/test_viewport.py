@@ -3,8 +3,8 @@ import re
 import unittest
 from unittest.mock import patch
 
-from session_ref.screen import Screen, frame_bytes
-from session_ref.viewport import compact_frame
+from agent_relay.screen import Screen, frame_bytes
+from agent_relay.viewport import compact_frame
 
 
 class ViewportTests(unittest.TestCase):
@@ -17,7 +17,7 @@ class ViewportTests(unittest.TestCase):
         screen = Screen()
         screen.observe(b"old-primary\x1b[H\x1b[2Jprimary\x1b[?1049h")
         screen.observe(b"old-alt\x1b[2J\x1b[Hdraft\x1b[3;4H\x1b[6n")
-        with patch("session_ref.screen.compact_frame", wraps=compact_frame) as compact:
+        with patch("agent_relay.screen.compact_frame", wraps=compact_frame) as compact:
             frame = screen.restore((24, 80))
             self.assertNotIn(b"old-", frame)
             self.assertIn(b"primary", frame)
@@ -87,7 +87,7 @@ class ViewportTests(unittest.TestCase):
         self.assertTrue(frame.endswith(b"\x1b[2;2H"))
 
     def test_truncation_and_subsequent_clear_keep_disabled_wrap(self):
-        with patch("session_ref.screen.LIMIT", 64):
+        with patch("agent_relay.screen.LIMIT", 64):
             screen = Screen()
             screen.observe(b"\x1b[?1049h\x1b[?7l" + b"x" * 90)
             self.assertTrue(screen.history.startswith(b"\x1b[?7l"))

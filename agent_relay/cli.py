@@ -87,18 +87,18 @@ def launch_directory(source, args):
 def launch(source, args):
     executable = shutil.which(source)
     if executable is None:
-        print(f"session-ref: PATH 中找不到 {source}", file=sys.stderr)
+        print(f"agent-relay: PATH 中找不到 {source}", file=sys.stderr)
         return 127
     argv = [executable, *args]
     if not all(os.isatty(i) for i in (0, 1, 2)) or not interactive(source, args):
         os.execv(executable, argv)
-    trigger = os.environ.get("SESSION_REF_TRIGGER", " #")
+    trigger = os.environ.get("AGENT_RELAY_TRIGGER", " #")
     key = trigger.removeprefix(" ")
     if len(key) != 1 or not 33 <= ord(key) <= 126:
-        print("session-ref: SESSION_REF_TRIGGER 需要一个可见 ASCII 字符，前面可加一个半角空格", file=sys.stderr)
+        print("agent-relay: AGENT_RELAY_TRIGGER 需要一个可见 ASCII 字符，前面可加一个半角空格", file=sys.stderr)
         return 2
     directory = launch_directory(source, args)
-    return run_pty(argv, trigger.encode(), SessionList(ROOT / "session-ref", directory),
+    return run_pty(argv, trigger.encode(), SessionList(ROOT / "agent-relay", directory),
                    source=source, directory=directory)
 
 
@@ -142,7 +142,7 @@ def main():
     # Preserve even a literal "--" and unknown options for the vendor's parser.
     if sys.argv[1:2] == ["run"] and sys.argv[2:3] and sys.argv[2] in SOURCES:
         return launch(sys.argv[2], sys.argv[3:])
-    parser = argparse.ArgumentParser(prog="session-ref", description="跨 CLI 会话引用")
+    parser = argparse.ArgumentParser(prog="agent-relay", description="跨 CLI 会话引用与单终端切换")
     subs = parser.add_subparsers(dest="command", required=True)
     run = subs.add_parser("run", help="启动交互式 CLI")
     run.add_argument("source", choices=SOURCES)

@@ -1,6 +1,6 @@
 import unittest
 
-from session_ref.keys import DISABLE, ENABLE, END, START, CycleDirection, CycleKey, Keys, SwitchPrefix
+from agent_relay.keys import DISABLE, ENABLE, END, START, CycleDirection, CycleKey, Keys, SwitchPrefix
 
 
 class KeysTests(unittest.TestCase):

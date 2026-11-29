@@ -5,11 +5,11 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from session_ref.catalog import record
-from session_ref.keys import END, START
-from session_ref.picker import Picker, SessionList
-from session_ref.screen import Screen
-from session_ref.view import clip, shorten, width_of
+from agent_relay.catalog import record
+from agent_relay.keys import END, START
+from agent_relay.picker import Picker, SessionList
+from agent_relay.screen import Screen
+from agent_relay.view import clip, shorten, width_of
 
 
 class PickerTests(unittest.TestCase):
@@ -23,19 +23,19 @@ class PickerTests(unittest.TestCase):
         self.picker.filter()
 
     def test_cleanup_can_reap_after_group_signal_denied(self):
-        with patch("session_ref.picker.subprocess.Popen") as popen:
+        with patch("agent_relay.picker.subprocess.Popen") as popen:
             self.sessions.refresh()
         loader = popen.return_value
         loader.poll.return_value = None
-        with patch("session_ref.picker.os.killpg", side_effect=PermissionError):
+        with patch("agent_relay.picker.os.killpg", side_effect=PermissionError):
             self.sessions.close()
         loader.wait.assert_called_once_with(timeout=0.1)
         loader.stdout.close.assert_called_once()
 
     def test_reopen_uses_cache_and_refresh_reconciles_each_completed_source(self):
         sessions = self.sessions
-        with patch("session_ref.picker.time.monotonic", return_value=10) as clock, \
-             patch("session_ref.picker.subprocess.Popen") as popen, patch("session_ref.picker.os.read") as read:
+        with patch("agent_relay.picker.time.monotonic", return_value=10) as clock, \
+             patch("agent_relay.picker.subprocess.Popen") as popen, patch("agent_relay.picker.os.read") as read:
             def deliver(*events):
                 read.return_value = b"".join(json.dumps(e).encode() + b"\n" for e in events)
                 sessions.read()
@@ -64,8 +64,8 @@ class PickerTests(unittest.TestCase):
 
     def test_complete_load_gets_the_full_cache_interval(self):
         sessions = self.sessions
-        with patch("session_ref.picker.time.monotonic", return_value=100) as clock, \
-             patch("session_ref.picker.subprocess.Popen") as popen, patch("session_ref.picker.os.read") as read:
+        with patch("agent_relay.picker.time.monotonic", return_value=100) as clock, \
+             patch("agent_relay.picker.subprocess.Popen") as popen, patch("agent_relay.picker.os.read") as read:
             sessions.open_picker()
             clock.return_value += 13
             read.return_value = b"".join(json.dumps({"source": s, "done": True}).encode() + b"\n"

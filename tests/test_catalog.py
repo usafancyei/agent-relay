@@ -9,8 +9,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from session_ref.catalog import Rpc, agy, agy_rows, claude_rows, codex, collect, pages, project_root, recent_sessions, record
-from session_ref.cli import launch_directory
+from agent_relay.catalog import Rpc, agy, agy_rows, claude_rows, codex, collect, pages, project_root, recent_sessions, record
+from agent_relay.cli import launch_directory
 
 
 class CatalogTests(unittest.IsolatedAsyncioTestCase):
@@ -25,7 +25,7 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
             return {"data": [{"id": f"thread-{n}", "updatedAt": n} for n in stamps], "nextCursor": "older"}
 
         client.call.side_effect = [{}, newest([12, 9, 6, 3, 1]), newest([12, 10, 8, 7, 4])]
-        with patch("session_ref.catalog.rpc_process", rpc):
+        with patch("agent_relay.catalog.rpc_process", rpc):
             batches = [batch async for batch in codex()]
         self.assertEqual([[r["updated"] for r in batch] for batch in batches], [[12, 10, 9, 8, 7]])
         list_calls = [call.args[1] for call in client.call.await_args_list if call.args[0] == "thread/list"]
@@ -60,7 +60,7 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
                              ["s7", "s8", "s6", "s5", "s4", "s3"])
 
     def test_agy_top_five_backfills_missing_file_and_compares_absolute_times(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, SESSION_REF_AGY_DIR=tmp):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, AGENT_RELAY_AGY_DIR=tmp):
             root = Path(tmp)
             saved = root / "conversations"
             saved.mkdir()
@@ -87,7 +87,7 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
 
         client.call.side_effect = [{}, {"data": [None, {"id": "bad id"}, {"id": "active"}]},
                                    {"data": [{"id": "archived"}]}]
-        with patch("session_ref.catalog.rpc_process", rpc):
+        with patch("agent_relay.catalog.rpc_process", rpc):
             rows = [r async for page in codex() for r in page]
             self.assertEqual([r["id"] for r in rows], ["active", "archived"])
 
@@ -99,7 +99,7 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
                              [("old", 0, ""), ("new", 32, "summary")])
 
     async def test_agy_reads_live_local_metadata_and_skips_stale_entries(self):
-        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, SESSION_REF_AGY_DIR=directory), \
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, AGENT_RELAY_AGY_DIR=directory), \
              patch("asyncio.create_subprocess_exec", side_effect=AssertionError("unexpected process")):
             base = Path(directory)
             saved = base / "conversations"
@@ -158,7 +158,7 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
             yield
 
         events = []
-        with patch.dict("session_ref.catalog.PROVIDERS", agy=good, codex=bad):
+        with patch.dict("agent_relay.catalog.PROVIDERS", agy=good, codex=bad):
             await collect(["agy", "codex"], events.append)
         self.assertGreater(events[0]["rows"][0]["updated"], 0)
         self.assertEqual(events[-1]["source"], "codex")

@@ -10,12 +10,12 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from session_ref.catalog import record
-from session_ref.cli import interactive
-from session_ref.keys import START, END
-from session_ref.picker import Picker, SessionList, SwitchCommand
-from session_ref.screen import LIMIT, RESET_FRAME, Screen
-from session_ref.terminal import Child, Terminal, Workspace, end_child, run_pty
+from agent_relay.catalog import record
+from agent_relay.cli import interactive
+from agent_relay.keys import START, END
+from agent_relay.picker import Picker, SessionList, SwitchCommand
+from agent_relay.screen import LIMIT, RESET_FRAME, Screen
+from agent_relay.terminal import Child, Terminal, Workspace, end_child, run_pty
 
 
 class ImmediatePicker:
@@ -34,10 +34,10 @@ class TerminalTests(unittest.TestCase):
     def test_loader_start_failure_retries_and_preserves_cached_choices_or_draft(self):
         for cached in (False, True):
             with self.subTest(cached=cached), \
-                 patch("session_ref.terminal.termios.tcgetwinsize", return_value=(24, 80)), \
-                 patch("session_ref.terminal.termios.tcsetwinsize"), patch("session_ref.terminal.write_all"), \
-                 patch("session_ref.picker.time.monotonic", return_value=10), \
-                 patch("session_ref.picker.subprocess.Popen", side_effect=[OSError(), Mock()]) as popen:
+                 patch("agent_relay.terminal.termios.tcgetwinsize", return_value=(24, 80)), \
+                 patch("agent_relay.terminal.termios.tcsetwinsize"), patch("agent_relay.terminal.write_all"), \
+                 patch("agent_relay.picker.time.monotonic", return_value=10), \
+                 patch("agent_relay.picker.subprocess.Popen", side_effect=[OSError(), Mock()]) as popen:
                 sessions = SessionList("fixture")
                 if cached:
                     sessions.rows["agy", "saved"] = record("agy", "saved", "", "", 1)
@@ -62,10 +62,10 @@ class TerminalTests(unittest.TestCase):
         for keys, removed, expected in [(b"\r", False, b"shown"), (b"\x1b[B\r", False, b"second"),
                                         (b"added\r", False, b"added"), (b"\r", True, b"")]:
             with self.subTest(keys=keys, removed=removed), \
-                 patch("session_ref.terminal.termios.tcgetwinsize", return_value=(24, 80)), \
-                 patch("session_ref.terminal.termios.tcsetwinsize"), patch("session_ref.terminal.write_all"), \
-                 patch("session_ref.terminal.spawn", return_value=Child(1, 7, Screen())), \
-                 patch("session_ref.picker.subprocess.Popen"):
+                 patch("agent_relay.terminal.termios.tcgetwinsize", return_value=(24, 80)), \
+                 patch("agent_relay.terminal.termios.tcsetwinsize"), patch("agent_relay.terminal.write_all"), \
+                 patch("agent_relay.terminal.spawn", return_value=Child(1, 7, Screen())), \
+                 patch("agent_relay.picker.subprocess.Popen"):
                 sessions = SessionList("fixture")
                 shown = record("agy", "shown", "", "", 2)
                 second = record("agy", "second", "", "", 1)
@@ -77,7 +77,7 @@ class TerminalTests(unittest.TestCase):
                     rows.append(shown)
                 page = json.dumps({"source": "agy", "rows": rows, "done": True}).encode() + b"\n"
                 with patch.object(w, "reap", side_effect=[None, 0]), \
-                     patch("session_ref.terminal.select.select", return_value=([sessions, 0], [], [])), \
+                     patch("agent_relay.terminal.select.select", return_value=([sessions, 0], [], [])), \
                      patch("os.read", side_effect=lambda fd, count: keys if fd == 0 else page):
                     w.run(9)
                 self.assertEqual(w.active.input_queue, expected)
@@ -86,9 +86,9 @@ class TerminalTests(unittest.TestCase):
 
     def test_cycle_skips_background_eof_and_stays_inside_open_pickers(self):
         for opener in (b"#", b" \\"):
-            with patch("session_ref.terminal.termios.tcgetwinsize", return_value=(24, 80)), \
-                 patch("session_ref.terminal.termios.tcsetwinsize"), patch("session_ref.terminal.write_all"), \
-                 patch("session_ref.terminal.spawn", return_value=Child(1, 7, Screen())):
+            with patch("agent_relay.terminal.termios.tcgetwinsize", return_value=(24, 80)), \
+                 patch("agent_relay.terminal.termios.tcsetwinsize"), patch("agent_relay.terminal.write_all"), \
+                 patch("agent_relay.terminal.spawn", return_value=Child(1, 7, Screen())):
                 picker = Mock()
                 picker.input.return_value = None
                 sessions = Mock()
@@ -114,8 +114,8 @@ class TerminalTests(unittest.TestCase):
         prefix = b" \\"
         events = (b"\x1b[I\x1b[O\x1b[<64;9;1M\x1b[Mabc\x1b[A\x1bOB\x1b[1;5D"
                   b"\x1b[57364u\t\x15c\x1b[117;5ucla\x7f")
-        with patch("session_ref.terminal.termios.tcgetwinsize", return_value=(24, 80)), \
-             patch("session_ref.terminal.termios.tcsetwinsize"), patch("session_ref.terminal.write_all"):
+        with patch("agent_relay.terminal.termios.tcgetwinsize", return_value=(24, 80)), \
+             patch("agent_relay.terminal.termios.tcsetwinsize"), patch("agent_relay.terminal.write_all"):
             for cut in range(len(events) + 1):
                 literal = bytearray()
                 t = Terminal(8, b" #", Mock(), Mock(), literal.extend)
@@ -150,9 +150,9 @@ class TerminalTests(unittest.TestCase):
         enter, leave = b"\x1b[?1049h", b"\x1b[?1049l"
         pop = b"\x1b[<1u"
         for alternate in (False, True):
-            with patch("session_ref.terminal.termios.tcgetwinsize", return_value=(24, 80)), \
-                 patch("session_ref.terminal.termios.tcsetwinsize"), \
-                 patch("session_ref.terminal.write_all") as write:
+            with patch("agent_relay.terminal.termios.tcgetwinsize", return_value=(24, 80)), \
+                 patch("agent_relay.terminal.termios.tcsetwinsize"), \
+                 patch("agent_relay.terminal.write_all") as write:
                 t = Terminal(8, b" #", Mock(), Mock())
                 t.screen.observe(b"\x1b[>3u")
                 if alternate:
@@ -178,9 +178,9 @@ class TerminalTests(unittest.TestCase):
                 self.assertEqual(s.restore()[-8:], b"\x1b[12drow")
 
     def test_background_resize_invalidates_saved_frame(self):
-        with patch("session_ref.terminal.termios.tcgetwinsize", return_value=(24, 80)) as size, \
-             patch("session_ref.terminal.termios.tcsetwinsize"), \
-             patch("session_ref.terminal.spawn", return_value=Child(1, 7, Screen())):
+        with patch("agent_relay.terminal.termios.tcgetwinsize", return_value=(24, 80)) as size, \
+             patch("agent_relay.terminal.termios.tcsetwinsize"), \
+             patch("agent_relay.terminal.spawn", return_value=Child(1, 7, Screen())):
             w = Workspace("codex", [], None, None, b" #", Mock())
             hidden = Child(2, 8, Screen())
             hidden.screen.observe(b"\x1b[?1049hframe")
@@ -215,9 +215,9 @@ class TerminalTests(unittest.TestCase):
             self.assertNotIn(b"\x1b[6n", frame)
 
     def test_exit_mid_paste_and_queries_stay_with_their_owner(self):
-        with patch("session_ref.terminal.termios.tcgetwinsize", return_value=(24, 80)), \
-             patch("session_ref.terminal.termios.tcsetwinsize"), \
-             patch("session_ref.terminal.write_all") as write:
+        with patch("agent_relay.terminal.termios.tcgetwinsize", return_value=(24, 80)), \
+             patch("agent_relay.terminal.termios.tcsetwinsize"), \
+             patch("agent_relay.terminal.write_all") as write:
             terminal = Terminal(8, b" #", Mock(), Mock())
             old = Child(1, 8, terminal.screen)
             target = Child(2, 9, Screen())
@@ -233,9 +233,9 @@ class TerminalTests(unittest.TestCase):
             self.assertEqual(list(terminal.keys.feed(END[3:] + b"new")), [b"new"])
 
     def test_escape_before_utf8_preserves_draft_at_every_read_boundary(self):
-        with patch("session_ref.terminal.termios.tcgetwinsize", return_value=(24, 80)), \
-             patch("session_ref.terminal.termios.tcsetwinsize"), \
-             patch("session_ref.terminal.write_all") as write:
+        with patch("agent_relay.terminal.termios.tcgetwinsize", return_value=(24, 80)), \
+             patch("agent_relay.terminal.termios.tcsetwinsize"), \
+             patch("agent_relay.terminal.write_all") as write:
             for text in ("中文", "é", "🙂"):
                 payload = b"\x1b" + text.encode()
                 for cut in range(len(payload) + 1):
@@ -262,14 +262,14 @@ class TerminalTests(unittest.TestCase):
         self.assertFalse(interactive("codex", ["a", "task-id"]))
 
     def test_end_child_reaps_on_signal_race(self):
-        with patch("session_ref.terminal.os.killpg", side_effect=PermissionError), \
-             patch("session_ref.terminal.os.waitpid", return_value=(42, 256)):
+        with patch("agent_relay.terminal.os.killpg", side_effect=PermissionError), \
+             patch("agent_relay.terminal.os.waitpid", return_value=(42, 256)):
             self.assertEqual(end_child(42, signal.SIGHUP), 256)
 
     def test_resize_during_draw_and_margin_reset_before_replay(self):
-        with patch("session_ref.terminal.termios.tcgetwinsize", return_value=(24, 80)), \
-             patch("session_ref.terminal.termios.tcsetwinsize"), \
-             patch("session_ref.terminal.write_all") as write:
+        with patch("agent_relay.terminal.termios.tcgetwinsize", return_value=(24, 80)), \
+             patch("agent_relay.terminal.termios.tcsetwinsize"), \
+             patch("agent_relay.terminal.write_all") as write:
             t = Terminal(8, b"#", Mock())
             def render_during_resize(_size):
                 t.resize()
@@ -287,10 +287,10 @@ class TerminalTests(unittest.TestCase):
 
     def test_first_picker_frame_precedes_alternate_screen_compaction(self):
         events = []
-        with patch("session_ref.terminal.termios.tcgetwinsize", return_value=(24, 80)), \
-             patch("session_ref.terminal.termios.tcsetwinsize"), \
-             patch("session_ref.terminal.write_all", side_effect=lambda fd, data: events.append(data)), \
-             patch("session_ref.screen.compact_frame", side_effect=lambda data, size: events.append("compact") or data):
+        with patch("agent_relay.terminal.termios.tcgetwinsize", return_value=(24, 80)), \
+             patch("agent_relay.terminal.termios.tcsetwinsize"), \
+             patch("agent_relay.terminal.write_all", side_effect=lambda fd, data: events.append(data)), \
+             patch("agent_relay.screen.compact_frame", side_effect=lambda data, size: events.append("compact") or data):
             t = Terminal(8, b" #", Mock())
             t.screen.observe(b"\x1b[?1049hdraft")
             picker = Mock()
@@ -304,9 +304,9 @@ class TerminalTests(unittest.TestCase):
 
     def test_resize_fallback_processes_old_frame_before_full_repaint(self):
         for leaves_screen in (False, True):
-            with patch("session_ref.terminal.termios.tcgetwinsize", return_value=(24, 80)), \
-                 patch("session_ref.terminal.termios.tcsetwinsize"), \
-                 patch("session_ref.terminal.write_all") as write:
+            with patch("agent_relay.terminal.termios.tcgetwinsize", return_value=(24, 80)), \
+                 patch("agent_relay.terminal.termios.tcsetwinsize"), \
+                 patch("agent_relay.terminal.write_all") as write:
                 t = Terminal(8, b"#", Mock())
                 t.screen.alternate = True
                 t.picker = Mock()

@@ -1,4 +1,4 @@
-# session-ref
+# agent-relay
 
 中文 | [English](README.en.md)
 
@@ -22,8 +22,8 @@
 ### 1. 克隆项目并安装依赖
 
 ```sh
-git clone https://github.com/usafancyei/session-ref.git
-cd session-ref
+git clone https://github.com/usafancyei/agent-relay.git
+cd agent-relay
 make setup
 ```
 
@@ -35,10 +35,10 @@ make setup
 
 ```sh
 # 推荐先按已安装的来源单独验证（codex / claude / agy）
-./session-ref list --source codex --summary
+./agent-relay list --source codex --summary
 
 # 汇总全部来源的会话数（不打印标题或隐私内容）
-./session-ref list --summary
+./agent-relay list --summary
 ```
 
 全来源汇总时，如果某个来源的命令、SDK 或本地索引不可用，标准错误会提示该来源的原因，退出码为 `1`。其他来源仍可正常使用。
@@ -48,20 +48,21 @@ make setup
 **临时试用**（仅当前终端窗口生效）：
 
 ```zsh
-source ./shell/session-ref.zsh
+source ./shell/agent-relay.zsh
 ```
 
 **永久生效**（推荐）：将下面一行加入 `~/.zshrc`（替换为项目实际路径），然后执行 `source ~/.zshrc` 或新开终端：
 
 ```zsh
-source "/path/to/session-ref/shell/session-ref.zsh"
+source "/path/to/agent-relay/shell/agent-relay.zsh"
 ```
 
-配置完成后，直接在 Terminal、iTerm2 或 IDE 集成终端中照常运行 `codex`、`claude` 或 `agy` 即可；同时也会提供全局 `session-ref` 命令。
+配置完成后，直接在 Terminal、iTerm2 或 IDE 集成终端中照常运行 `codex`、`claude` 或 `agy` 即可；同时也会提供全局 `agent-relay` 命令。
 
 - **已在运行中的 CLI**：接入配置后重新启动，可用对应 CLI 的官方 `resume` 功能恢复原会话。
 - **临时跳过包装**：运行 `command codex`、`command claude` 或 `command agy` 可直接启动原程序。
 - **解除接入**：移除 `~/.zshrc` 中的 `source` 行并新开 zsh 窗口即可。
+- **从旧版 `session-ref` 升级**：将 `~/.zshrc` 中的 `shell/session-ref.zsh` 改为 `shell/agent-relay.zsh`；若设置了自定义环境变量，同步把 `SESSION_REF_TRIGGER` / `SESSION_REF_AGY_DIR` 改为 `AGENT_RELAY_TRIGGER` / `AGENT_RELAY_AGY_DIR`（旧变量名不再读取）。
 
 ---
 
@@ -86,7 +87,7 @@ source "/path/to/session-ref/shell/session-ref.zsh"
 
 ### 1. 在草稿中引用历史会话
 
-在通过 `session-ref` 启动的 `codex`、`claude` 或 `agy` 输入框中：
+在通过 `agent-relay` 启动的 `codex`、`claude` 或 `agy` 输入框中：
 
 1. 连续手打 **半角空格 + `#`**，当前终端会弹出可搜索的会话列表。
 2. 输入关键词过滤各来源最近更新的 5 条会话。支持工具名、会话标题、项目路径和部分 ID，多个词用空格分隔，也可以直接粘贴搜索词。
@@ -103,7 +104,7 @@ source "/path/to/session-ref/shell/session-ref.zsh"
 
 #### 按名称拉起或切换
 
-从接入了 `session-ref` 的终端启动任意一个 CLI 后，手打 **半角空格 + 反斜杠 `\`**，输入目标 CLI 名称并按 `Enter`：
+从接入了 `agent-relay` 的终端启动任意一个 CLI 后，手打 **半角空格 + 反斜杠 `\`**，输入目标 CLI 名称并按 `Enter`：
 
 | 输入（前面加一个半角空格） | 按 `Enter` 后切换至 |
 | --- | --- |
@@ -140,25 +141,25 @@ source "/path/to/session-ref/shell/session-ref.zsh"
 
 ### 3. 命令行直接调用
 
-不想修改 `~/.zshrc`，或在脚本中单独查看会话列表时，可以直接调用 `session-ref`（未 source 时使用 `./session-ref`）：
+不想修改 `~/.zshrc`，或在脚本中单独查看会话列表时，可以直接调用 `agent-relay`（未 source 时使用 `./agent-relay`）：
 
 ```sh
 # 直接启动单个交互式 CLI（原 CLI 的参数可照常附在后面）
-session-ref run codex
-session-ref run claude --resume
-session-ref run agy
+agent-relay run codex
+agent-relay run claude --resume
+agent-relay run agy
 
 # 查看近期会话（当前项目优先，按更新时间倒序）
-session-ref list
+agent-relay list
 
 # 按项目分组查看
-session-ref list --by-project
+agent-relay list --by-project
 
 # 仅查看某个来源
-session-ref list --source codex
+agent-relay list --source codex
 
 # 仅输出各来源会话总数（不打印标题）
-session-ref list --summary
+agent-relay list --summary
 ```
 
 > 非交互式用法（如 `--help`、`--version`、`codex exec`、`claude -p`、`agy --prompt` 或标准输入输出重定向）会自动直通给原 CLI，不会包裹 PTY。
@@ -167,31 +168,31 @@ session-ref list --summary
 
 在远端 Mac 上完成安装并配置 `~/.zshrc` 后，通过 `ssh user@mac` 登录，照常运行 `codex`、`claude`、`agy` 即可。会话列表会读取远端 Mac 上当前用户的会话，直接在当前 SSH 窗口中显示和操作。
 
-也可以从客户端用单条命令直接启动远端 CLI 或查看列表（按实际仓库路径替换 `~/session-ref`）：
+也可以从客户端用单条命令直接启动远端 CLI 或查看列表（按实际仓库路径替换 `~/agent-relay`）：
 
 ```sh
 # -t 为远端交互式 CLI 分配伪终端
-ssh -t user@mac '~/session-ref/session-ref run codex'
+ssh -t user@mac '~/agent-relay/agent-relay run codex'
 
 # 仅查看远端会话列表
-ssh user@mac '~/session-ref/session-ref list'
+ssh user@mac '~/agent-relay/agent-relay list'
 ```
 
 ---
 
 ## 自定义配置
 
-- **修改会话选择器触发键**：通过环境变量 `SESSION_REF_TRIGGER` 指定，需为单个可见 ASCII 字符，前面可选加一个半角空格（默认为 `' #'`）。
+- **修改会话选择器触发键**：通过环境变量 `AGENT_RELAY_TRIGGER` 指定，需为单个可见 ASCII 字符，前面可选加一个半角空格（默认为 `' #'`）。
 
   ```zsh
   # 改为单独按 % 触发
-  export SESSION_REF_TRIGGER='%'
+  export AGENT_RELAY_TRIGGER='%'
 
   # 改为先按半角空格，再按 % 触发
-  export SESSION_REF_TRIGGER=' %'
+  export AGENT_RELAY_TRIGGER=' %'
   ```
 
-  > 如果把触发键显式设为 `export SESSION_REF_TRIGGER=' \'`（单引号内为一个半角空格加一个反斜杠），该组合会优先用于打开会话选择器，而非 CLI 切换框。
+  > 如果把触发键显式设为 `export AGENT_RELAY_TRIGGER=' \'`（单引号内为一个半角空格加一个反斜杠），该组合会优先用于打开会话选择器，而非 CLI 切换框。
 
 - **关闭终端着色**：设置 `NO_COLOR=1` 即可禁用选择器颜色样式。
 
@@ -207,7 +208,7 @@ ssh user@mac '~/session-ref/session-ref list'
 
 首次按 `空格 + #` 时，三个来源并行读取，先返回的会话即可选择。关闭列表后，本轮读取继续完成。自本轮读取结束起，30 秒内再次打开会直接使用该窗口的结果，之后打开时会先显示已有结果并在后台刷新。某个来源刷新失败时，列表会提示原因并保留该来源已有的结果。如果读取进程未能启动，下次打开即可重试。窗口退出时释放缓存。
 
-agy 列表读取全程在本机完成，无需启动 `agy acp`。使用自定义数据目录时，可将 `SESSION_REF_AGY_DIR` 设为包含上述索引和 `conversations/` 的目录。索引缺失或格式不兼容时，选择器会显示该来源的错误。
+agy 列表读取全程在本机完成，无需启动 `agy acp`。使用自定义数据目录时，可将 `AGENT_RELAY_AGY_DIR` 设为包含上述索引和 `conversations/` 的目录。索引缺失或格式不兼容时，选择器会显示该来源的错误。
 
 - **数量与排序**：选择器和 `list` 分别取 Codex、Claude、agy 最近更新的 **5 条**，合计最多 **15 条**。关键词搜索、当前项目优先和项目分组都在这批会话内生效。`list --summary` 用于显式统计各来源的全部会话。
 - **项目归组**：Git 仓库按最近的 `.git` 根目录识别（在同一仓库的不同子目录启动都会归为同一项目）；普通目录按解析符号链接后的完整路径识别；Codex 指定 `-C` 或 `--cd` 时以指定目录为准。
@@ -223,4 +224,4 @@ make test
 
 `make test` 运行标准库 `unittest` 套件，覆盖协议解析、分片转义序列、参数转发、zsh 入口、三个 CLI 与三个来源的组合及并发终端场景。
 
-如果改动了输入处理或全屏恢复逻辑，建议在本机终端和交互式 SSH 会话中补充手工验证：在中文草稿中间打开列表并插入后继续编辑、测试 `Esc` 取消、普通 `@`、真实粘贴、窗口缩放以及多 CLI 切换，并用 `./session-ref list --summary` 复核数据源。
+如果改动了输入处理或全屏恢复逻辑，建议在本机终端和交互式 SSH 会话中补充手工验证：在中文草稿中间打开列表并插入后继续编辑、测试 `Esc` 取消、普通 `@`、真实粘贴、窗口缩放以及多 CLI 切换，并用 `./agent-relay list --summary` 复核数据源。

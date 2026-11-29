@@ -2,15 +2,15 @@
 
 ## Project structure
 
-The executable `session-ref` loads the project virtual environment and dispatches to `session_ref/cli.py`. The `shell/session-ref.zsh` functions connect the existing CLI names to this entry point. Keep provider protocols and metadata normalization in `catalog.py`, terminal byte decoding in `keys.py`, and PTY lifecycle and routing in `terminal.py`. The terminal selector handles input in `picker.py`, lays out rows in `view.py`, and restores full-screen CLI output with `screen.py`. Each picker belongs to the terminal that launched it.
+The executable `agent-relay` loads the project virtual environment and dispatches to `agent_relay/cli.py`. The `shell/agent-relay.zsh` functions connect the existing CLI names to this entry point. Keep provider protocols and metadata normalization in `catalog.py`, terminal byte decoding in `keys.py`, and PTY lifecycle and routing in `terminal.py`. The terminal selector handles input in `picker.py`, lays out rows in `view.py`, and restores full-screen CLI output with `screen.py`. Each picker belongs to the terminal that launched it.
 
 ## Build and development
 
 Use macOS with zsh and Python 3.11 or newer. Run these commands from the repository root.
 
 - `make setup` installs the pinned Claude SDK in `.venv/`. The terminal interface uses the Python standard library.
-- `./session-ref list --summary` reports counts and provider errors without printing titles.
-- `./session-ref run codex` exercises an interactive launch. Source `shell/session-ref.zsh` in a disposable zsh to check the original command names.
+- `./agent-relay list --summary` reports counts and provider errors without printing titles.
+- `./agent-relay run codex` exercises an interactive launch. Source `shell/agent-relay.zsh` in a disposable zsh to check the original command names.
 
 ## Coding conventions
 

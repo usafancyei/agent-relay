@@ -249,7 +249,7 @@ def spawn(argv, original, size, directory=None):
                 os.chdir(directory)
             os.execv(argv[0], argv)
         except OSError as exc:
-            os.write(2, f"session-ref: {exc}\r\n".encode())
+            os.write(2, f"agent-relay: {exc}\r\n".encode())
         os._exit(126)
     os.set_blocking(master, False)
     return Child(pid, master, Screen())
