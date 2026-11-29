@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 
 from .keys import (DISABLE, ENABLE, START, CycleDirection, CycleKey, Keys, SwitchPrefix,
                    key_transition, reported_key)
-from .picker import SwitchCommand
+from .picker import Picker, SwitchCommand
 from .screen import RESET_FRAME, STRING_END, Screen
 
 
@@ -51,7 +51,6 @@ class Terminal:
         self.screen = Screen()
         self.skip_string = False
         self.picker = None
-        self.saved_frame = None
         self.deferred = bytearray()
         self.dirty = False
         self.cancel_until = 0.0
@@ -60,11 +59,10 @@ class Terminal:
     def resize(self, *_):
         size = termios.tcgetwinsize(0)
         if size != self.size:
-            self.saved_frame = None
             self.screen.complete = False
         self.size = size
         rows, cols = size
-        if self.picker and self.screen.alternate and self.saved_frame is None:
+        if self.picker and self.screen.alternate and not self.screen.replayable:
             # A long-running TUI may no longer have a replayable frame. Give
             # it a different viewport until dismissal so it repaints at full size.
             rows = max(1, rows - 1)
@@ -144,11 +142,9 @@ class Terminal:
     def show(self, picker):
         self.picker = picker
         self.keys.selecting = True
-        if self.screen.alternate:
-            self.saved_frame = self.screen.replay(self.size)
-        else:
+        if not self.screen.alternate:
             write_all(1, b"\x1b[?1049h")
-        write_all(1, RESET_FRAME if self.saved_frame is not None else b"\x1b[0m\x1b[2J\x1b[H")
+        write_all(1, RESET_FRAME if self.screen.replayable else b"\x1b[0m\x1b[2J\x1b[H")
         write_all(1, b"\x1b[?25l")
         self.resize()
 
@@ -157,14 +153,17 @@ class Terminal:
             self.dirty = False
             rows, cols = self.size
             write_all(1, self.picker.render((rows or 24, cols or 80)))
+            # Child output is deferred while the overlay is open. Prepare its
+            # cached return frame after the picker is visible on the terminal.
+            self.screen.replay(self.size)
 
     def dismiss(self, *, resize_child=True):
-        self.picker.close()
         self.picker = None
         self.keys.selecting = False
         self.keys.after_space = False
-        if self.saved_frame is not None:
-            write_all(1, RESET_FRAME + self.saved_frame)
+        frame = self.screen.replay(self.size)
+        if frame is not None:
+            write_all(1, RESET_FRAME + frame)
         elif self.screen.alternate:
             # These bytes belong to the temporarily reduced viewport. Preserve
             # mode switches and queries, then erase that frame before requesting
@@ -180,7 +179,6 @@ class Terminal:
         else:
             write_all(1, b"\x1b[?1049l")
         write_all(1, b"\x1b[?25h" if self.screen.cursor_visible else b"\x1b[?25l")
-        self.saved_frame = None
         if resize_child:
             self.resize()
         if self.deferred:
@@ -191,8 +189,7 @@ class Terminal:
         old = self.screen
         write_all(1, b"\x18" + old.release(overlay=self.picker is not None) + b"\x1b[?25h")
         if self.picker:
-            self.picker.close()
-            self.picker = self.saved_frame = None
+            self.picker = None
             self.keys.selecting = False
             # The old viewport is hidden. Incorporate its last output without
             # printing it or issuing its terminal queries to the new client.
@@ -259,14 +256,15 @@ def spawn(argv, original, size, directory=None):
 
 
 class Workspace:
-    def __init__(self, source, argv, directory, original, trigger, open_picker):
+    def __init__(self, source, argv, directory, original, trigger, sessions):
         self.original = original
         self.directory = directory
         self.active = spawn(argv, original, termios.tcgetwinsize(0))
         # Insertion order is the activation order, used when a CLI exits.
         self.children = {source: self.active}
         self.cycle_order = ()
-        self.terminal = Terminal(self.active.master, trigger, open_picker,
+        self.sessions = sessions
+        self.terminal = Terminal(self.active.master, trigger, sessions.open_picker,
                                  self.switch if source else None,
                                  lambda data: self.active.input_queue.extend(data))
         self.terminal.screen = self.active.screen
@@ -389,7 +387,6 @@ class Workspace:
             if status is not None:
                 return status
             terminal.draw()
-            picker = terminal.picker
             watching = [resize_read]
             if len(self.active.input_queue) < 65536:
                 watching.append(0)
@@ -399,8 +396,8 @@ class Workspace:
                     writable.append(child.master)
                 if not child.eof and (child is not self.active or len(terminal.deferred) < 256 * 1024):
                     watching.append(child.master)
-            if picker and not picker.eof:
-                watching.append(picker)
+            if self.sessions.loader is not None:
+                watching.append(self.sessions)
             timeout = 0.25
             if keys.space:
                 remaining = keys.space_deadline - time.monotonic()
@@ -425,8 +422,9 @@ class Workspace:
                     child.flush()
                 if child.master in ready:
                     self.read(child)
-            if picker and picker in ready:
-                terminal.dirty |= picker.read()
+            # Searches can see this batch immediately. Keep the displayed order
+            # for arrows and Enter until any keys from the same poll are handled.
+            sessions_changed = self.sessions in ready and self.sessions.read()
             if 0 in ready:
                 data = os.read(0, 4096)
                 if not data:
@@ -435,16 +433,20 @@ class Workspace:
                     if not self.active.eof:
                         self.input(token)
                 deadline = time.monotonic() + (0.25 if keys.in_control_string and not keys.pending else 0.08)
+            if sessions_changed and isinstance(terminal.picker, Picker):
+                terminal.picker.filter()
+                terminal.dirty = True
 
     def close(self, sig):
+        self.sessions.close()
         for child in self.children.values():
             os.close(child.master)
             end_child(child.pid, sig)
 
 
-def run_pty(argv, trigger, open_picker, *, source=None, directory=None):
+def run_pty(argv, trigger, sessions, *, source=None, directory=None):
     original = termios.tcgetattr(0)
-    workspace = Workspace(source, argv, directory, original, trigger, open_picker)
+    workspace = Workspace(source, argv, directory, original, trigger, sessions)
     terminal = workspace.terminal
     resize_read, resize_write = os.pipe()
     os.set_blocking(resize_write, False)

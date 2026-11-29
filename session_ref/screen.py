@@ -202,8 +202,12 @@ class Screen:
         self.frames[alternate] = (size, len(data), frame)
         return frame
 
+    @property
+    def replayable(self):
+        return self.history is not None and self.complete
+
     def replay(self, size=None):
-        if self.history is not None and self.complete:
+        if self.replayable:
             return self.drawing(True, size)
         return None
 

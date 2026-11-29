@@ -8,6 +8,7 @@ import pty
 import select
 import shutil
 import signal
+import sqlite3
 import subprocess
 import tempfile
 import termios
@@ -22,19 +23,17 @@ CLI = r'''#!/usr/bin/env python3
 import json, os, sys, tty
 from pathlib import Path
 name = Path(sys.argv[0]).name
-if sys.argv[1:] in (["app-server"], ["acp"]):
+if sys.argv[1:] == ["app-server"]:
     for line in sys.stdin:
         request = json.loads(line)
         if "id" not in request:
             continue
         if request["method"] == "initialize":
-            result = {"agentCapabilities": {"sessionCapabilities": {"list": {}}}}
+            result = {}
         elif request["method"] == "thread/list":
             identifier = "old-codex" if request["params"]["archived"] else "codex-ref"
             title = "Archived title" if request["params"]["archived"] else "Codex title"
             result = {"data": [{"id": identifier, "preview": title, "cwd": "/demo"}]}
-        elif request["method"] == "session/list":
-            result = {"sessions": [{"sessionId": "agy-ref", "cwd": "/demo"}]}
         print(json.dumps({"id": request["id"], "result": result}), flush=True)
 elif not sys.stdin.isatty() or "--version" in sys.argv:
     print(json.dumps(sys.argv[1:]))
@@ -52,10 +51,19 @@ else:
         os.write(1, b"\x1b[?1049l")
     sys.exit(23)
 '''
-SDK = '''from types import SimpleNamespace
+SDK = '''from pathlib import Path
+from types import SimpleNamespace
+def _get_projects_dir():
+    return Path(__file__).resolve().parents[2] / "projects"
+def _validate_uuid(sid):
+    return sid == "claude-ref"
+def _read_session_lite(path):
+    return path.stem
+def _parse_session_info_from_lite(sid, lite):
+    return SimpleNamespace(session_id=sid, custom_title="Claude title",
+                           summary="", cwd="/demo", last_modified=1000)
 def list_sessions():
-    return [SimpleNamespace(session_id="claude-ref", custom_title="Claude title",
-                            summary="", cwd="/demo", last_modified=1000)]
+    return [_parse_session_info_from_lite("claude-ref", None)]
 '''
 
 SWITCH_CLI = r'''#!/usr/bin/env python3
@@ -110,13 +118,24 @@ class IntegrationTests(unittest.TestCase):
         shutil.copytree(ROOT / "session_ref", self.path / "session_ref",
                         ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copytree(ROOT / "shell", self.path / "shell")
-        (self.path / "claude_agent_sdk.py").write_text(SDK)
+        sdk = self.path / "claude_agent_sdk"
+        (sdk / "_internal").mkdir(parents=True)
+        (sdk / "_internal" / "sessions.py").write_text(SDK)
+        (sdk / "__init__.py").write_text("from ._internal.sessions import list_sessions\n")
+        (self.path / "projects" / "demo").mkdir(parents=True)
+        (self.path / "projects" / "demo" / "claude-ref.jsonl").touch()
         for source in SOURCES:
             path = self.path / source
             path.write_text(CLI)
             path.chmod(0o755)
         self.env = dict(os.environ, PATH=str(self.path) + os.pathsep + os.environ["PATH"])
         self.env.pop("SESSION_REF_TRIGGER", None)
+        directory = self.path / "agy-data"
+        (directory / "conversations").mkdir(parents=True)
+        (directory / "conversations" / "agy-ref.db").touch()
+        with sqlite3.connect(directory / "conversation_summaries.db") as db:
+            db.executescript(Path(__file__).with_name("agy_index.sql").read_text())
+        self.env["SESSION_REF_AGY_DIR"] = str(directory)
 
     def command(self, source, *args):
         return ["zsh", "-fc", 'source "$1"; shift; "$@"', "fixture",
@@ -157,7 +176,7 @@ class IntegrationTests(unittest.TestCase):
                                  capture_output=True, text=True, check=True, timeout=5)
         self.assertEqual(grouped.stdout, "[/demo]\n" + proc.stdout)
 
-    def session(self, source, selection, cancel=False, idle_control=False, after_escape=b""):
+    def session(self, source, selection, cancel=False, idle_control=False, after_escape=b"", reopen=False):
         master, slave = pty.openpty()
         termios.tcsetwinsize(slave, (24, 80))
         proc = subprocess.Popen(self.command(source), stdin=slave, stdout=slave, stderr=slave,
@@ -197,16 +216,19 @@ class IntegrationTests(unittest.TestCase):
                     else:
                         # Exercise both views through the actual terminal input path.
                         toggle = b"\t" if source == selection else b""
-                        os.write(master, toggle + selection.encode() + b"-ref\r@\x04")
+                        pick = selection.encode() + b"-ref\r"
+                        os.write(master, toggle + pick + (b" #" + pick if reopen else b"") + b"@\x04")
                     selected = True
                 if cancel and selected and not continued and data.count(b"READY") == 2:
                     os.write(master, b"@\x1b[200~ #paste\x1b[201~\x04")
                     continued = True
             expected = "前后".encode() + b"\x1b[D# "
-            expected += b"#" + after_escape + b"@ #paste" if cancel else selection.encode() + b"-ref@"
+            selected_id = selection.encode() + b"-ref"
+            expected += (b"#" + after_escape + b"@ #paste" if cancel else
+                         b" ".join([selected_id] * (2 if reopen else 1)) + b"@")
             self.assertIn(b"GOT:" + expected.hex().encode() + b":END", data)
             if source == "codex":
-                self.assertEqual(data.count(b"READY"), 2)
+                self.assertEqual(data.count(b"READY"), 3 if reopen else 2)
                 self.assertEqual(data.count(b"\x1b[?1049h"), 1)
             self.wait_for_exit(proc, master)
         finally:
@@ -227,6 +249,9 @@ class IntegrationTests(unittest.TestCase):
 
     def test_cancel_restores_alternate_screen_and_paste(self):
         self.session("codex", "", cancel=True)
+
+    def test_reopen_and_insert_in_the_same_terminal_read(self):
+        self.session("codex", "agy", reopen=True)
 
     def test_escape_and_chinese_in_one_terminal_read(self):
         self.session("codex", "", cancel=True, after_escape="中文".encode())

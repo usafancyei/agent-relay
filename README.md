@@ -39,7 +39,7 @@ make setup
 ./session-ref list --summary
 ```
 
-全来源汇总时，如果有尚未安装的 CLI，标准错误会提示该来源找不到启动命令，整条命令也会返回退出码 `1`；这不影响已安装来源的正常使用。
+全来源汇总时，如果某个来源的命令、SDK 或本地索引不可用，标准错误会提示该来源的原因，退出码为 `1`。其他来源仍可正常使用。
 
 ### 3. 接入终端（zsh）
 
@@ -87,7 +87,7 @@ source "/path/to/session-ref/shell/session-ref.zsh"
 在通过 `session-ref` 启动的 `codex`、`claude` 或 `agy` 输入框中：
 
 1. 连续手打 **半角空格 + `#`**，当前终端会弹出可搜索的会话列表。
-2. 输入关键词过滤（支持工具名、会话标题、项目路径、部分 ID，多个词用空格分隔，也支持直接粘贴搜索词）。
+2. 输入关键词过滤各来源最近更新的 5 条会话。支持工具名、会话标题、项目路径和部分 ID，多个词用空格分隔，也可以直接粘贴搜索词。
 3. 按 `↑` / `↓` 或 `Page Up` / `Page Down` 选中目标会话，按 `Tab` 可在 **时间视图** 和 **项目视图** 之间切换（保留搜索词和当前选中项）。
 4. 按 `Enter` 将完整会话 ID 插入到刚才的空格后面，回到原草稿继续编辑，由你决定何时发送。
 
@@ -199,11 +199,15 @@ ssh user@mac '~/session-ref/session-ref list'
 
 | 来源 | 数据接口与显示字段 | 参考文档 |
 | --- | --- | --- |
-| **Codex** | `codex app-server` 的 `thread/list`，分页读取活动和归档会话；优先显示名称，缺失时显示预览 | [App Server 文档](https://developers.openai.com/codex/app-server/) |
-| **Claude Code** | 独立 `.venv/` 中的 `claude_agent_sdk.list_sessions()` 跨项目枚举；自定义标题优先于摘要 | [Agent SDK 文档](https://code.claude.com/docs/en/agent-sdk/python#list_sessions) |
-| **agy** | `agy acp` 初始化校验能力后通过 `session/list` 分页；无标题记录保留目录、时间与 ID | [ACP 文档](https://agentclientprotocol.com/protocol/v1/session-list) |
+| **Codex** | `codex app-server` 的 `thread/list` 分别返回最近的活动和归档会话，合并取最新 5 条 | [App Server 文档](https://developers.openai.com/codex/app-server/) |
+| **Claude Code** | 按会话文件修改时间从新到旧，使用项目固定版本的 Claude Agent SDK 读取元数据，凑齐 5 条有效会话即停止 | [Agent SDK 文档](https://code.claude.com/docs/en/agent-sdk/python#list_sessions) |
+| **agy** | 只读查询本机 `~/.gemini/antigravity-cli/conversation_summaries.db`，并按 `conversations/` 下的已保存文件核对 ID。无标题会话仍可搜索和选择 | — |
 
-- **数量与排序**：选择器（以及 `list`）每个来源最多展示 **5 条**。当前项目的匹配会话优先占用名额，剩余名额按更新时间倒序补足。**时间视图**先列当前项目、再列其他项目；**项目视图**将当前项目置顶，其余项目按组内最新更新时间排序，组内从新到旧。`list --summary` 统计各来源的全部会话。
+首次按 `空格 + #` 时，三个来源并行读取，先返回的会话即可选择。关闭列表后，本轮读取继续完成。自本轮读取结束起，30 秒内再次打开会直接使用该窗口的结果，之后打开时会先显示已有结果并在后台刷新。某个来源刷新失败时，列表会提示原因并保留该来源已有的结果。如果读取进程未能启动，下次打开即可重试。窗口退出时释放缓存。
+
+agy 列表读取全程在本机完成，无需启动 `agy acp`。使用自定义数据目录时，可将 `SESSION_REF_AGY_DIR` 设为包含上述索引和 `conversations/` 的目录。索引缺失或格式不兼容时，选择器会显示该来源的错误。
+
+- **数量与排序**：选择器和 `list` 分别取 Codex、Claude、agy 最近更新的 **5 条**，合计最多 **15 条**。关键词搜索、当前项目优先和项目分组都在这批会话内生效。`list --summary` 用于显式统计各来源的全部会话。
 - **项目归组**：Git 仓库按最近的 `.git` 根目录识别（在同一仓库的不同子目录启动都会归为同一项目）；普通目录按解析符号链接后的完整路径识别；Codex 指定 `-C` 或 `--cd` 时以指定目录为准。
 - **容错与安全**：某个来源未安装或读取失败时，列表底部会提示原因，不影响其余来源正常选择。列表默认隐藏会话 ID，元数据仅通过本地管道传递，按 `Enter` 时校验 ID 格式后仅写回发起选择的 PTY。
 

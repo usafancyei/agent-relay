@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 
 from .catalog import SAFE_ID, SOURCES, clean, project_root, recent_sessions
 from .keys import END, START, key_transition, navigation_key, reported_key
@@ -15,8 +16,6 @@ from .view import LABEL, clip, render_picker
 
 
 class SwitchCommand:
-    eof = True
-
     def __init__(self, prefix):
         self.prefix = prefix
         self.letters = []
@@ -81,29 +80,45 @@ class SwitchCommand:
                  self.error or "Enter 切换    Page Up 回放缓存    Esc 取消"]
         return b"\x1b[H\x1b[J" + "\r\n".join(clip(line, cols) for line in lines[:rows]).encode()
 
-    def close(self):
-        pass
 
+class SessionList:
+    """One streaming catalog per interactive terminal, shared across picker openings."""
 
-class Picker:
+    refresh_interval = 30
+
     def __init__(self, launcher, directory=None):
+        self.launcher = launcher
         self.project = project_root(directory or os.getcwd())
-        self.by_project = False
         self.rows = {}
-        self.matches = []
-        self.query = ""
-        self.index = 0
-        self.page_up = self.page_down = 1
-        self.navigated = False
-        self.pending = set(SOURCES)
+        self.pending = set()
         self.errors = {}
-        self.decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-        self.pasting = False
         self.buffer = bytearray()
-        self.eof = False
-        self.loader = subprocess.Popen(
-            [sys.executable, launcher, "_stream"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, start_new_session=True)
+        self.unseen = {}
+        self.loader = None
+        self.refresh_after = 0
+
+    def refresh(self):
+        if self.loader is not None or time.monotonic() < self.refresh_after:
+            return
+        try:
+            self.loader = subprocess.Popen(
+                [sys.executable, self.launcher, "_stream"], stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError:
+            if not self.rows:
+                raise
+            self.errors = dict.fromkeys(SOURCES, "无法启动列表读取进程")
+            return
+        self.errors.clear()
+        self.pending = set(SOURCES)
+        self.buffer.clear()
+        self.unseen = {source: set() for source in SOURCES}
+        for source, identifier in self.rows:
+            self.unseen[source].add(identifier)
+
+    def open_picker(self):
+        self.refresh()
+        return Picker(self)
 
     def fileno(self):
         return self.loader.stdout.fileno()
@@ -111,10 +126,12 @@ class Picker:
     def read(self):
         data = os.read(self.fileno(), 65536)
         if not data:
-            self.eof = True
+            if not self.pending:
+                self.refresh_after = time.monotonic() + self.refresh_interval
             for source in self.pending:
                 self.errors[source] = "列表连接已关闭"
             self.pending.clear()
+            self.close()
             return True
         self.buffer.extend(data)
         last = self.buffer.rfind(b"\n")
@@ -132,12 +149,51 @@ class Picker:
             source = event["source"]
             for row in event.get("rows", []):
                 self.rows[source, row["id"]] = row
+                self.unseen[source].discard(row["id"])
+            if "rows" in event or (event.get("done") and not event.get("error")):
+                for identifier in self.unseen[source]:
+                    del self.rows[source, identifier]
+                self.unseen[source].clear()
             if event.get("done"):
                 self.pending.discard(source)
                 if event.get("error"):
                     self.errors[source] = clean(event["error"])
-        self.filter()
         return True
+
+    def close(self):
+        loader = self.loader
+        if loader is None:
+            return
+        self.loader = None
+        loader.stdout.close()
+        if loader.poll() is None:
+            try:
+                os.killpg(loader.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            except PermissionError:
+                # Darwin can report EPERM while the owned group is exiting.
+                try:
+                    loader.wait(timeout=0.1)
+                except subprocess.TimeoutExpired:
+                    threading.Thread(target=loader.wait, daemon=True).start()
+                return
+        loader.wait()
+
+
+class Picker:
+    def __init__(self, sessions):
+        self.sessions = sessions
+        self.project = sessions.project
+        self.by_project = False
+        self.matches = []
+        self.query = ""
+        self.index = 0
+        self.page_up = self.page_down = 1
+        self.navigated = False
+        self.decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self.pasting = False
+        self.filter()
 
     def filter(self, *, keep_selection=False):
         selected = self.matches[self.index] if (self.navigated or keep_selection) and self.matches else None
@@ -147,8 +203,8 @@ class Picker:
             text = " ".join([LABEL[row["source"]], row["title"], row["project"], row["id"]]).casefold()
             return all(term in text for term in terms)
 
-        self.matches = recent_sessions((row for row in self.rows.values() if matches(row)),
-                                       self.project, by_project=self.by_project)
+        self.matches = recent_sessions(self.sessions.rows.values(), self.project,
+                                       by_project=self.by_project, matches=matches if terms else None)
         self.index = next((i for i, row in enumerate(self.matches)
                            if selected and (row["source"], row["id"]) == (selected["source"], selected["id"])), 0)
 
@@ -198,8 +254,9 @@ class Picker:
             if value in (10, 13):
                 self.edit(query)
                 if self.matches:
-                    identifier = self.matches[self.index]["id"]
-                    if SAFE_ID.fullmatch(identifier):
+                    row = self.matches[self.index]
+                    identifier = row["id"]
+                    if (row["source"], identifier) in self.sessions.rows and SAFE_ID.fullmatch(identifier):
                         return identifier.encode(), token[pos + 1:]
             elif value in (8, 127):
                 self.decoder.reset()
@@ -223,22 +280,6 @@ class Picker:
 
     def render(self, size):
         frame, self.page_up, self.page_down = render_picker(
-            self.matches, self.index, self.query, self.pending, self.errors, size, self.project, self.by_project)
+            self.matches, self.index, self.query, self.sessions.pending, self.sessions.errors,
+            size, self.project, self.by_project)
         return frame
-
-    def close(self):
-        self.loader.stdout.close()
-        if self.loader.poll() is None:
-            try:
-                os.killpg(self.loader.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            except PermissionError:
-                # Darwin can report EPERM for an exited process group. Reap
-                # the owned child; if still exiting, do not stall the draft.
-                try:
-                    self.loader.wait(timeout=0.1)
-                except subprocess.TimeoutExpired:
-                    threading.Thread(target=self.loader.wait, daemon=True).start()
-                return
-        self.loader.wait()

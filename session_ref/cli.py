@@ -7,8 +7,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from .catalog import SOURCES, clean, collect, display_title, project_root, recent_sessions
-from .picker import Picker
+from .catalog import DISPLAY_LIMIT_PER_SOURCE, SOURCES, clean, collect, display_title, project_root, recent_sessions
+from .picker import SessionList
 from .terminal import run_pty
 
 
@@ -19,7 +19,7 @@ COMMANDS = {
                  "migrate-nfs-db unarchive cloud exec-server features help".split()),
     "claude": set("agents auth auto-mode doctor gateway import install logs mcp plugin plugins purge "
                   "respawn rm setup-token stop kill ultrareview update upgrade help".split()),
-    "agy": set("acp agent agents changelog help install mcp mic-serve models plugin plugins "
+    "agy": set("acp agent agents changelog conversations help install mcp mic-serve models plugin plugins "
                "remote-control update".split()),
 }
 VALUES = {
@@ -98,7 +98,7 @@ def launch(source, args):
         print("session-ref: SESSION_REF_TRIGGER 需要一个可见 ASCII 字符，前面可加一个半角空格", file=sys.stderr)
         return 2
     directory = launch_directory(source, args)
-    return run_pty(argv, trigger.encode(), lambda: Picker(ROOT / "session-ref", directory),
+    return run_pty(argv, trigger.encode(), SessionList(ROOT / "session-ref", directory),
                    source=source, directory=directory)
 
 
@@ -116,7 +116,7 @@ def listing(sources, stream, summary, by_project=False):
         if event.get("error"):
             errors[source] = event["error"]
 
-    asyncio.run(collect(sources, receive))
+    asyncio.run(collect(sources, receive, limit=None if summary else DISPLAY_LIMIT_PER_SOURCE))
     if not stream:
         if summary:
             for source in sources:

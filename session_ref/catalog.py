@@ -1,15 +1,18 @@
-"""List session metadata through the three providers' supported interfaces."""
+"""Collect and normalize local session metadata for each provider."""
 
 import asyncio
 import contextlib
 import json
 import os
 import re
+import sqlite3
+import stat
 from collections import defaultdict
 from datetime import datetime
 from functools import lru_cache
 from heapq import nsmallest
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 
 SOURCES = ("codex", "claude", "agy")
@@ -36,7 +39,11 @@ def display_title(row):
     return title if title and title != row["id"] else "（无标题）"
 
 
-def recent_sessions(rows, directory=None, *, by_project=False):
+def updated_order(row):
+    return row["updated"] == 0, -row["updated"], row["id"]
+
+
+def recent_sessions(rows, directory=None, *, by_project=False, matches=None):
     current = project_root(directory or os.getcwd())
     by_source = defaultdict(list)
     for row in rows:
@@ -48,8 +55,8 @@ def recent_sessions(rows, directory=None, *, by_project=False):
 
     recent = []
     for group in by_source.values():
-        recent.extend(nsmallest(DISPLAY_LIMIT_PER_SOURCE, group, key=priority))
-    ordered = sorted(recent, key=priority)
+        recent.extend(nsmallest(DISPLAY_LIMIT_PER_SOURCE, group, key=updated_order))
+    ordered = sorted(filter(matches, recent) if matches else recent, key=priority)
     if not by_project:
         return ordered
     # First occurrence is the project's newest visible session.
@@ -69,10 +76,7 @@ def valid_id(value):
     return isinstance(value, str) and SAFE_ID.fullmatch(value) is not None
 
 
-def record(source, identifier, title, project, timestamp, *, milliseconds=False):
-    # Only this field can reach a terminal input stream.
-    if not valid_id(identifier):
-        raise ValueError("会话 ID 格式无效")
+def timestamp_seconds(timestamp, *, milliseconds=False):
     try:
         if milliseconds:
             timestamp = float(timestamp) / 1000
@@ -82,9 +86,16 @@ def record(source, identifier, title, project, timestamp, *, milliseconds=False)
         # Both list views format in the local timezone.
         datetime.fromtimestamp(timestamp)
     except (TypeError, ValueError, OverflowError, OSError):
-        timestamp = 0
+        return 0
+    return timestamp
+
+
+def record(source, identifier, title, project, timestamp, *, milliseconds=False):
+    # Only this field can reach a terminal input stream.
+    if not valid_id(identifier):
+        raise ValueError("会话 ID 格式无效")
     return dict(source=source, id=identifier, title=clean(title)[:240],
-                project=clean(project), updated=timestamp)
+                project=clean(project), updated=timestamp_seconds(timestamp, milliseconds=milliseconds))
 
 
 class Rpc:
@@ -153,51 +164,175 @@ async def pages(client, method, params, key):
         params = dict(params, cursor=cursor)
 
 
-async def codex():
+async def codex(limit=DISPLAY_LIMIT_PER_SOURCE):
     async with rpc_process("codex", "app-server") as client:
         await client.call("initialize", {"clientInfo": {
             "name": "session_ref", "title": "Session Ref", "version": "1"}})
         await client.send({"method": "initialized"})
-        params = dict(sortKey="updated_at", limit=100, modelProviders=[],
+        params = dict(sortKey="updated_at", limit=limit or 100, modelProviders=[],
                       sourceKinds=["cli", "vscode", "appServer"])
+        candidates = {}
         for archived in (False, True):
-            async for rows in pages(client, "thread/list", dict(params, archived=archived), "data"):
-                yield [record("codex", r["id"], r.get("name") or r.get("preview"),
-                              r.get("cwd"), r.get("updatedAt")) for r in rows
-                       if isinstance(r, dict) and valid_id(r.get("id"))]
+            partition = set()
+            try:
+                async for rows in pages(client, "thread/list", dict(params, archived=archived), "data"):
+                    batch = [record("codex", r["id"], r.get("name") or r.get("preview"),
+                                    r.get("cwd"), r.get("updatedAt")) for r in rows
+                             if isinstance(r, dict) and valid_id(r.get("id"))]
+                    if limit is None:
+                        yield batch
+                        continue
+                    for row in batch:
+                        sid = row["id"]
+                        partition.add(sid)
+                        if sid not in candidates or row["updated"] > candidates[sid]["updated"]:
+                            candidates[sid] = row
+                    if len(partition) >= limit:
+                        break
+            except Exception:
+                if candidates:
+                    yield nsmallest(limit, candidates.values(), key=updated_order)
+                raise
+        if limit is not None:
+            yield nsmallest(limit, candidates.values(), key=updated_order)
 
 
-async def agy():
-    async with rpc_process("agy", "acp") as client:
-        info = await client.call("initialize", dict(protocolVersion=1, clientCapabilities={}))
-        caps = (info.get("agentCapabilities") or {}).get("sessionCapabilities")
-        if not isinstance(caps, dict) or caps.get("list") in (None, False):
-            raise RuntimeError("此版本未提供 ACP session/list")
-        async for rows in pages(client, "session/list", {}, "sessions"):
-            yield [record("agy", r["sessionId"], r.get("title"), r.get("cwd"),
-                          r.get("updatedAt")) for r in rows
-                   if isinstance(r, dict) and valid_id(r.get("sessionId"))]
+def agy_workspace(uris):
+    try:
+        values = json.loads(uris)
+    except (TypeError, ValueError):
+        return ""
+    if not isinstance(values, list):
+        return ""
+    for value in values:
+        if not isinstance(value, str):
+            continue
+        try:
+            uri = urlsplit(value)
+        except ValueError:
+            continue
+        if uri.scheme == "file" and uri.netloc in ("", "localhost") and uri.path.startswith("/"):
+            return unquote(uri.path)
+    return ""
 
 
-def claude_rows():
+def agy_summaries(path, limit):
+    saved = path.parent / "conversations"
+    if not saved.is_dir():
+        raise FileNotFoundError
+
+    def read(options):
+        with contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=ro" + options,
+                                                uri=True, timeout=0.5)) as db:
+            db.create_function("session_time", 1, timestamp_seconds, deterministic=True)
+            sql = """
+                SELECT conversation_id, title, workspace_uris, last_modified_time
+                FROM conversation_summaries
+                WHERE step_count > 0 AND COALESCE(parent_conversation_id, '') = ''
+                ORDER BY NULLIF(session_time(last_modified_time), 0) DESC, conversation_id
+                LIMIT ? OFFSET ?
+            """
+            # Keep backfill pages in the same snapshot if a newer entry is missing on disk.
+            db.execute("BEGIN")
+            rows = []
+            offset = 0
+            while True:
+                batch = db.execute(sql, (limit or -1, offset)).fetchall()
+                for sid, title, uris, modified in batch:
+                    if valid_id(sid) and any((saved / (sid + ext)).is_file() for ext in (".db", ".pb")):
+                        rows.append(record("agy", sid, title, agy_workspace(uris), modified))
+                        if len(rows) == limit:
+                            return rows
+                if limit is None or len(batch) < limit:
+                    return rows
+                offset += len(batch)
+
+    def standalone_version():
+        if any(path.with_name(path.name + suffix).exists() for suffix in ("-wal", "-journal")):
+            return None
+        stat = path.stat()
+        return stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+    # A checkpointed WAL database can have no sidecars. Read the stable
+    # main file without asking SQLite to create them in the user's directory.
+    version = standalone_version()
+    if version is not None:
+        try:
+            rows = read("&immutable=1")
+        except sqlite3.DatabaseError:
+            if standalone_version() == version:
+                raise
+        else:
+            if standalone_version() == version:
+                return rows
+    # An active writer requires SQLite's locked snapshot, including its WAL.
+    return read("")
+
+
+def agy_rows(limit=DISPLAY_LIMIT_PER_SOURCE):
+    directory = Path(os.environ.get("SESSION_REF_AGY_DIR") or
+                     Path.home() / ".gemini" / "antigravity-cli").expanduser().absolute()
+    try:
+        return agy_summaries(directory / "conversation_summaries.db", limit)
+    except FileNotFoundError:
+        raise RuntimeError("找不到本地 agy 会话索引或 conversations 目录") from None
+    except (OSError, sqlite3.Error):
+        raise RuntimeError("本地 agy 会话索引暂不可读或格式不兼容") from None
+
+
+async def agy(limit=DISPLAY_LIMIT_PER_SOURCE):
+    yield await asyncio.to_thread(agy_rows, limit)
+
+
+def recent_claude_info(limit):
+    # The pinned SDK's list_sessions(limit=...) reads every transcript before slicing.
+    # Use its same per-file metadata reader after ranking by filesystem mtime.
+    from claude_agent_sdk._internal import sessions
+
+    files = []
+    for path in sessions._get_projects_dir().glob("*/*.jsonl"):
+        if sessions._validate_uuid(path.stem):
+            try:
+                info = path.stat()
+            except OSError:
+                continue
+            if stat.S_ISREG(info.st_mode):
+                files.append((-info.st_mtime_ns, path))
+    seen = set()
+    for _, path in sorted(files):
+        sid = path.stem
+        if sid in seen:
+            continue
+        lite = sessions._read_session_lite(path)
+        if lite is not None:
+            info = sessions._parse_session_info_from_lite(sid, lite)
+            if info is not None:
+                yield info
+                seen.add(sid)
+                if len(seen) == limit:
+                    return
+
+
+def claude_rows(limit=DISPLAY_LIMIT_PER_SOURCE):
     from claude_agent_sdk import list_sessions
 
+    infos = list_sessions() if limit is None else recent_claude_info(limit)
     return [record("claude", r.session_id, getattr(r, "custom_title", None) or getattr(r, "summary", None),
                    getattr(r, "cwd", None), getattr(r, "last_modified", None), milliseconds=True)
-            for r in list_sessions() if valid_id(getattr(r, "session_id", None))]
+            for r in infos if valid_id(getattr(r, "session_id", None))]
 
 
-async def claude():
-    yield await asyncio.to_thread(claude_rows)
+async def claude(limit=DISPLAY_LIMIT_PER_SOURCE):
+    yield await asyncio.to_thread(claude_rows, limit)
 
 
 PROVIDERS = {"codex": codex, "agy": agy, "claude": claude}
 
 
-async def collect(sources, emit):
+async def collect(sources, emit, *, limit=DISPLAY_LIMIT_PER_SOURCE):
     async def load(source):
         try:
-            async for rows in PROVIDERS[source]():
+            async for rows in PROVIDERS[source](limit):
                 emit(dict(source=source, rows=rows))
         except FileNotFoundError:
             error = "找不到启动命令"

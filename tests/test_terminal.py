@@ -1,3 +1,4 @@
+import json
 import os
 import pty
 import select
@@ -9,16 +10,15 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from session_ref.catalog import record
 from session_ref.cli import interactive
 from session_ref.keys import START, END
-from session_ref.picker import Picker, SwitchCommand
+from session_ref.picker import Picker, SessionList, SwitchCommand
 from session_ref.screen import LIMIT, RESET_FRAME, Screen
 from session_ref.terminal import Child, Terminal, Workspace, end_child, run_pty
 
 
 class ImmediatePicker:
-    eof = True
-
     def __init__(self, selected):
         self.selected = selected
 
@@ -29,11 +29,61 @@ class ImmediatePicker:
     def render(self, size):
         return b""
 
-    def close(self):
-        pass
-
 
 class TerminalTests(unittest.TestCase):
+    def test_loader_start_failure_retries_and_preserves_cached_choices_or_draft(self):
+        for cached in (False, True):
+            with self.subTest(cached=cached), \
+                 patch("session_ref.terminal.termios.tcgetwinsize", return_value=(24, 80)), \
+                 patch("session_ref.terminal.termios.tcsetwinsize"), patch("session_ref.terminal.write_all"), \
+                 patch("session_ref.picker.time.monotonic", return_value=10), \
+                 patch("session_ref.picker.subprocess.Popen", side_effect=[OSError(), Mock()]) as popen:
+                sessions = SessionList("fixture")
+                if cached:
+                    sessions.rows["agy", "saved"] = record("agy", "saved", "", "", 1)
+                draft = bytearray()
+                terminal = Terminal(8, b" #", sessions.open_picker, send=draft.extend)
+                for token in terminal.keys.feed(b" #"):
+                    terminal.input(token)
+                if cached:
+                    self.assertTrue(sessions.errors)
+                    terminal.input(b"\r")
+                    self.assertEqual(draft, b" saved")
+                else:
+                    self.assertIsNone(terminal.picker)
+                    self.assertEqual(draft, b" #")
+                for token in terminal.keys.feed(b" #"):
+                    terminal.input(token)
+                self.assertEqual(popen.call_count, 2)
+                self.assertIsInstance(terminal.picker, Picker)
+                self.assertFalse(sessions.errors)
+
+    def test_picker_keys_and_refresh_in_same_poll(self):
+        for keys, removed, expected in [(b"\r", False, b"shown"), (b"\x1b[B\r", False, b"second"),
+                                        (b"added\r", False, b"added"), (b"\r", True, b"")]:
+            with self.subTest(keys=keys, removed=removed), \
+                 patch("session_ref.terminal.termios.tcgetwinsize", return_value=(24, 80)), \
+                 patch("session_ref.terminal.termios.tcsetwinsize"), patch("session_ref.terminal.write_all"), \
+                 patch("session_ref.terminal.spawn", return_value=Child(1, 7, Screen())), \
+                 patch("session_ref.picker.subprocess.Popen"):
+                sessions = SessionList("fixture")
+                shown = record("agy", "shown", "", "", 2)
+                second = record("agy", "second", "", "", 1)
+                sessions.rows = {("agy", r["id"]): r for r in (shown, second)}
+                w = Workspace("agy", [], None, None, b"#", sessions)
+                w.input(None)
+                rows = [record("agy", "added", "", "", 3), second]
+                if not removed:
+                    rows.append(shown)
+                page = json.dumps({"source": "agy", "rows": rows, "done": True}).encode() + b"\n"
+                with patch.object(w, "reap", side_effect=[None, 0]), \
+                     patch("session_ref.terminal.select.select", return_value=([sessions, 0], [], [])), \
+                     patch("os.read", side_effect=lambda fd, count: keys if fd == 0 else page):
+                    w.run(9)
+                self.assertEqual(w.active.input_queue, expected)
+                if removed:
+                    self.assertEqual(w.terminal.picker.matches[0]["id"], "added")
+
     def test_cycle_skips_background_eof_and_stays_inside_open_pickers(self):
         for opener in (b"#", b" \\"):
             with patch("session_ref.terminal.termios.tcgetwinsize", return_value=(24, 80)), \
@@ -41,7 +91,9 @@ class TerminalTests(unittest.TestCase):
                  patch("session_ref.terminal.spawn", return_value=Child(1, 7, Screen())):
                 picker = Mock()
                 picker.input.return_value = None
-                w = Workspace("agy", [], None, None, b"#", lambda: picker)
+                sessions = Mock()
+                sessions.open_picker.return_value = picker
+                w = Workspace("agy", [], None, None, b"#", sessions)
                 w.switch()
                 self.assertFalse(w.cycle_order)
                 codex = Child(2, 8, Screen())
@@ -181,15 +233,14 @@ class TerminalTests(unittest.TestCase):
             self.assertEqual(list(terminal.keys.feed(END[3:] + b"new")), [b"new"])
 
     def test_escape_before_utf8_preserves_draft_at_every_read_boundary(self):
-        with patch("session_ref.picker.subprocess.Popen"), \
-             patch("session_ref.terminal.termios.tcgetwinsize", return_value=(24, 80)), \
+        with patch("session_ref.terminal.termios.tcgetwinsize", return_value=(24, 80)), \
              patch("session_ref.terminal.termios.tcsetwinsize"), \
              patch("session_ref.terminal.write_all") as write:
             for text in ("中文", "é", "🙂"):
                 payload = b"\x1b" + text.encode()
                 for cut in range(len(payload) + 1):
                     with self.subTest(text=text, cut=cut):
-                        picker = Picker("fixture")
+                        picker = Picker(SessionList("fixture"))
                         terminal = Terminal(42, b"#", lambda: picker)
                         terminal.input(None)
                         write.reset_mock()
@@ -228,12 +279,28 @@ class TerminalTests(unittest.TestCase):
             t.dirty = True
             t.draw()
             self.assertTrue(t.dirty)
-            t.screen.alternate = True
-            t.saved_frame = b"\x1b[2;5rhello"
+            t.screen.observe(b"\x1b[?1049h\x1b[2;5rhello")
             t.dismiss()
             writes = b"".join(c.args[1] for c in write.call_args_list)
             self.assertIn(b"\x1b[r", RESET_FRAME)
             self.assertLess(writes.index(RESET_FRAME), writes.index(b"\x1b[2;5rhello"))
+
+    def test_first_picker_frame_precedes_alternate_screen_compaction(self):
+        events = []
+        with patch("session_ref.terminal.termios.tcgetwinsize", return_value=(24, 80)), \
+             patch("session_ref.terminal.termios.tcsetwinsize"), \
+             patch("session_ref.terminal.write_all", side_effect=lambda fd, data: events.append(data)), \
+             patch("session_ref.screen.compact_frame", side_effect=lambda data, size: events.append("compact") or data):
+            t = Terminal(8, b" #", Mock())
+            t.screen.observe(b"\x1b[?1049hdraft")
+            picker = Mock()
+            picker.render.return_value = b"picker"
+            t.show(picker)
+            t.draw()
+            t.dismiss()
+            self.assertLess(events.index(b"picker"), events.index("compact"))
+            self.assertEqual(events.count("compact"), 1)
+            self.assertIn(RESET_FRAME + b"draft", events)
 
     def test_resize_fallback_processes_old_frame_before_full_repaint(self):
         for leaves_screen in (False, True):
@@ -276,8 +343,9 @@ raise SystemExit(23)
         pid, fd = pty.fork()
         if not pid:
             choices = iter([b"codex-id", b"", b"agy-id"])
-            code = run_pty([sys.executable, "-c", program], b"#",
-                           lambda: ImmediatePicker(next(choices)))
+            sessions = Mock(loader=None)
+            sessions.open_picker.side_effect = lambda: ImmediatePicker(next(choices))
+            code = run_pty([sys.executable, "-c", program], b"#", sessions)
             os._exit(code)
         reaped = False
         try:
