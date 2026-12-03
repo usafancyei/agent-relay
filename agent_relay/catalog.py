@@ -43,6 +43,25 @@ def updated_order(row):
     return row["updated"] == 0, -row["updated"], row["id"]
 
 
+def session_projects(row):
+    projects = row.get("projects")
+    if isinstance(projects, list) and projects:
+        return [path for path in projects if isinstance(path, str) and path]
+    return [row["project"]] if row.get("project") else []
+
+
+def session_project(row, directory=None):
+    paths = session_projects(row)
+    if not paths:
+        return ""
+    if directory:
+        current = project_root(directory)
+        for path in paths:
+            if project_root(path) == current:
+                return path
+    return paths[0]
+
+
 def recent_sessions(rows, directory=None, *, by_project=False, matches=None):
     current = project_root(directory or os.getcwd())
     by_source = defaultdict(list)
@@ -50,7 +69,7 @@ def recent_sessions(rows, directory=None, *, by_project=False, matches=None):
         by_source[row["source"]].append(row)
 
     def priority(row):
-        return (project_root(row["project"]) != current, row["updated"] == 0,
+        return (project_root(session_project(row, current)) != current, row["updated"] == 0,
                 -row["updated"], row["source"], row["id"])
 
     recent = []
@@ -62,7 +81,7 @@ def recent_sessions(rows, directory=None, *, by_project=False, matches=None):
     # First occurrence is the project's newest visible session.
     projects = defaultdict(list)
     for row in ordered:
-        projects[project_root(row["project"])].append(row)
+        projects[project_root(session_project(row, current))].append(row)
     return [row for group in projects.values() for row in group]
 
 
@@ -90,12 +109,21 @@ def timestamp_seconds(timestamp, *, milliseconds=False):
     return timestamp
 
 
-def record(source, identifier, title, project, timestamp, *, milliseconds=False):
+def record(source, identifier, title, project, timestamp, *, milliseconds=False, projects=None):
     # Only this field can reach a terminal input stream.
     if not valid_id(identifier):
         raise ValueError("会话 ID 格式无效")
-    return dict(source=source, id=identifier, title=clean(title)[:240],
-                project=clean(project), updated=timestamp_seconds(timestamp, milliseconds=milliseconds))
+    paths = []
+    for value in ([project, *projects] if projects is not None else [project]):
+        path = clean(value)
+        if path and path not in paths:
+            paths.append(path)
+    row = dict(source=source, id=identifier, title=clean(title)[:240],
+               project=paths[0] if paths else "",
+               updated=timestamp_seconds(timestamp, milliseconds=milliseconds))
+    if len(paths) > 1:
+        row["projects"] = paths
+    return row
 
 
 class Rpc:
@@ -197,13 +225,14 @@ async def codex(limit=DISPLAY_LIMIT_PER_SOURCE):
             yield nsmallest(limit, candidates.values(), key=updated_order)
 
 
-def agy_workspace(uris):
+def agy_workspaces(uris):
     try:
         values = json.loads(uris)
     except (TypeError, ValueError):
-        return ""
+        return []
     if not isinstance(values, list):
-        return ""
+        return []
+    paths = []
     for value in values:
         if not isinstance(value, str):
             continue
@@ -212,8 +241,10 @@ def agy_workspace(uris):
         except ValueError:
             continue
         if uri.scheme == "file" and uri.netloc in ("", "localhost") and uri.path.startswith("/"):
-            return unquote(uri.path)
-    return ""
+            path = clean(unquote(uri.path))
+            if path and path not in paths:
+                paths.append(path)
+    return paths
 
 
 def agy_summaries(path, limit):
@@ -240,7 +271,9 @@ def agy_summaries(path, limit):
                 batch = db.execute(sql, (limit or -1, offset)).fetchall()
                 for sid, title, uris, modified in batch:
                     if valid_id(sid) and any((saved / (sid + ext)).is_file() for ext in (".db", ".pb")):
-                        rows.append(record("agy", sid, title, agy_workspace(uris), modified))
+                        workspaces = agy_workspaces(uris)
+                        rows.append(record("agy", sid, title, workspaces[0] if workspaces else "",
+                                           modified, projects=workspaces))
                         if len(rows) == limit:
                             return rows
                 if limit is None or len(batch) < limit:

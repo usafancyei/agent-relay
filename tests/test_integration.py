@@ -1,6 +1,7 @@
 """Exercise the real terminal selector through the normal zsh entry points."""
 
 import concurrent.futures
+import contextlib
 import errno
 import json
 import os
@@ -175,6 +176,25 @@ class IntegrationTests(unittest.TestCase):
         grouped = subprocess.run(self.command("agent-relay", "list", "--by-project"), env=self.env,
                                  capture_output=True, text=True, check=True, timeout=5)
         self.assertEqual(grouped.stdout, "[/demo]\n" + proc.stdout)
+
+    def test_list_groups_multi_workspace_agy_under_current_project(self):
+        primary = self.path / "primary"
+        secondary = self.path / "secondary"
+        primary.mkdir()
+        secondary.mkdir()
+        directory = Path(self.env["AGENT_RELAY_AGY_DIR"])
+        (directory / "conversations" / "agy-multi.db").touch()
+        uris = json.dumps([primary.as_uri(), secondary.as_uri()])
+        with contextlib.closing(sqlite3.connect(directory / "conversation_summaries.db")) as db:
+            db.execute("INSERT INTO conversation_summaries VALUES ('agy-multi', '双工作区', ?, ?, 2, '')",
+                       (uris, "2026-12-03 12:00:00+08:00"))
+            db.commit()
+        grouped = subprocess.run(self.command("agent-relay", "list", "--source", "agy", "--by-project"),
+                                 cwd=secondary, env=self.env, capture_output=True, text=True, check=True, timeout=5)
+        lines = grouped.stdout.splitlines()
+        self.assertEqual(lines[0], f"[{os.path.realpath(secondary)}]")
+        self.assertIn("双工作区", lines[1])
+        self.assertEqual(lines[1].split("\t")[3], str(secondary))
 
     def session(self, source, selection, cancel=False, idle_control=False, after_escape=b"", reopen=False):
         master, slave = pty.openpty()

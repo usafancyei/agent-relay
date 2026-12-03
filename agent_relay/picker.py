@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 
-from .catalog import SAFE_ID, SOURCES, clean, project_root, recent_sessions
+from .catalog import SAFE_ID, SOURCES, clean, project_root, recent_sessions, session_projects
 from .keys import END, START, key_transition, navigation_key, reported_key
 from .view import LABEL, clip, render_picker
 
@@ -200,7 +200,7 @@ class Picker:
         terms = self.query.casefold().split()
 
         def matches(row):
-            text = " ".join([LABEL[row["source"]], row["title"], row["project"], row["id"]]).casefold()
+            text = " ".join([LABEL[row["source"]], row["title"], *session_projects(row), row["id"]]).casefold()
             return all(term in text for term in terms)
 
         self.matches = recent_sessions(self.sessions.rows.values(), self.project,

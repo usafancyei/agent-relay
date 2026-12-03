@@ -7,7 +7,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from .catalog import DISPLAY_LIMIT_PER_SOURCE, SOURCES, clean, collect, display_title, project_root, recent_sessions
+from .catalog import (DISPLAY_LIMIT_PER_SOURCE, SOURCES, clean, collect, display_title,
+                      project_root, recent_sessions, session_project)
 from .picker import SessionList
 from .terminal import run_pty
 
@@ -122,15 +123,17 @@ def listing(sources, stream, summary, by_project=False):
             for source in sources:
                 print(source, sum(s == source for s, _ in rows), sep="\t")
         else:
+            current = project_root(os.getcwd())
             previous = None
-            for row in recent_sessions(rows.values(), by_project=by_project):
+            for row in recent_sessions(rows.values(), current, by_project=by_project):
+                path = session_project(row, current)
                 if by_project:
-                    group = project_root(row["project"])
+                    group = project_root(path)
                     if group != previous:
                         print(f"[{clean(group) or '未知项目'}]")
                         previous = group
                 date = datetime.fromtimestamp(row["updated"]).astimezone().isoformat(timespec="seconds") if row["updated"] else "—"
-                print(row["source"], date, display_title(row), row["project"], sep="\t")
+                print(row["source"], date, display_title(row), path, sep="\t")
         for source, message in errors.items():
             print(f"{source}: {message}", file=sys.stderr)
     return int(bool(errors))

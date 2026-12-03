@@ -217,6 +217,48 @@ class PickerTests(unittest.TestCase):
         picker.edit("codex-0")
         self.assertIsNone(picker.input(b"\r"))
 
+    def test_multi_workspace_session_matches_secondary_project_in_picker_and_view(self):
+        picker = self.picker
+        home = os.path.expanduser("~")
+        alpha = os.path.join(home, "alpha-workspace")
+        beta = os.path.join(home, "beta-workspace")
+        gamma = os.path.join(home, "gamma-workspace")
+        picker.project = beta
+        self.sessions.pending.clear()
+        self.sessions.rows.clear()
+        self.sessions.rows["agy", "audit-agy"] = record(
+            "agy", "audit-agy", "审计改动", alpha, 10, projects=[alpha, beta])
+        self.sessions.rows["claude", "beta-claude"] = record("claude", "beta-claude", "修复", beta, 20)
+        self.sessions.rows["codex", "gamma-codex"] = record("codex", "gamma-codex", "杂项", gamma, 15)
+        picker.filter()
+        self.assertEqual([r["id"] for r in picker.matches], ["beta-claude", "audit-agy", "gamma-codex"])
+
+        picker.edit("beta-workspace")
+        self.assertEqual([r["id"] for r in picker.matches], ["beta-claude", "audit-agy"])
+        picker.edit("alpha-workspace")
+        self.assertEqual([r["id"] for r in picker.matches], ["audit-agy"])
+
+        with patch.dict(os.environ, {"NO_COLOR": "1"}):
+            wide = picker.render((24, 110)).decode()
+            self.assertIn("当前项目 · beta-workspace", wide)
+            self.assertIn("~/beta-workspace, ~/alpha-workspace", wide)
+            self.assertNotIn(home, wide)
+            compact = picker.render((24, 54)).decode()
+            self.assertIn("(+1)", compact)
+            for size in ((12, 24), (24, 54), (24, 110)):
+                frame = picker.render(size).decode()
+                lines = re.split(r"\x1b\[\d+;1H\x1b\[2K", frame)[1:]
+                self.assertEqual(len(lines), size[0])
+                self.assertTrue(all(width_of(line) <= size[1] for line in lines))
+
+        picker.edit("")
+        picker.input(b"\t")
+        self.assertEqual([r["id"] for r in picker.matches], ["beta-claude", "audit-agy", "gamma-codex"])
+        with patch.dict(os.environ, {"NO_COLOR": "1"}):
+            grouped = picker.render((24, 110)).decode()
+            self.assertIn("当前项目 · beta-workspace", grouped)
+            self.assertNotIn("alpha-workspace", grouped.split("gamma-workspace")[0])
+
     def test_screen_replays_drawing_only_across_read_boundaries(self):
         screen = Screen()
         chunks = [b"primary\x1b[?104", b"9h\x1b[?25l\x1b[2Jdraft",

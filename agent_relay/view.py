@@ -4,7 +4,7 @@ import os
 import unicodedata
 from datetime import datetime
 
-from .catalog import clean, display_title, project_root
+from .catalog import clean, display_title, project_root, session_project, session_projects
 
 LABEL = {"codex": "Codex", "claude": "Claude Code", "agy": "agy"}
 SOURCE_COLOR = {"codex": "36", "claude": "33", "agy": "35"}
@@ -104,6 +104,8 @@ def render_picker(rows, index, query, pending, errors, size, project, by_project
     columns = [w for w in (source_width, project_width, time_width) if w]
     title_width = max(0, inner - 2 - sum(w + 2 for w in columns))
 
+    current = project_root(project) if project else ""
+
     def table_line(row, selected=False):
         heading = row is None
         if inner < 8:
@@ -121,7 +123,7 @@ def render_picker(rows, index, query, pending, errors, size, project, by_project
             cells.append(source)
         cells.append(field(title, title_width))
         if project_width:
-            name = "项目" if heading else clean(os.path.basename(project_root(row["project"]))) or "—"
+            name = "项目" if heading else clean(os.path.basename(project_root(session_project(row, current)))) or "—"
             cells.append(field(name, project_width))
         if time_width:
             cells.append(field("更新 ↓" if heading else time_label(row, "%m-%d %H:%M"), time_width))
@@ -146,14 +148,22 @@ def render_picker(rows, index, query, pending, errors, size, project, by_project
     details = []
     if rows:
         selected = rows[index]
-        path = selected["project"] or "—"
         home = os.path.expanduser("~")
-        if path == home or path.startswith(home + "/"):
-            path = "~" + path[len(home):]
+
+        def home_path(value):
+            return "~" + value[len(home):] if value == home or value.startswith(home + "/") else value
+
+        primary = session_project(selected, current)
+        paths = [home_path(p) for p in (primary, *(p for p in session_projects(selected) if p != primary))] if primary else []
+        path = ", ".join(paths) if paths else "—"
         date = time_label(selected, "%Y-%m-%d %H:%M:%S")
         if width >= 54:
+            if len(paths) > 1 and width_of(path) > inner - width_of(date) - 2:
+                path = f"{paths[0]} (+{len(paths) - 1})"
             details.append(paired(path, date, "0", tail=True))
         else:
+            if len(paths) > 1 and width_of(path) > inner:
+                path = f"{paths[0]} (+{len(paths) - 1})"
             details.extend(inset + paint(shorten(s, inner, tail=True), "2") for s in (path, date))
 
     footer = [rule, *details] if details else []
@@ -170,13 +180,13 @@ def render_picker(rows, index, query, pending, errors, size, project, by_project
         footer = details[-footer_budget:] if footer_budget else []
     show_keys = height >= 5
     capacity = max(1, height - len(header) - len(footer) - int(show_keys))
-    roots = [project_root(row["project"]) for row in rows]
+    roots = [project_root(session_project(row, current)) for row in rows]
     groups = [None] * len(rows)
     if capacity >= 2:
         if by_project:
             groups = roots
-        elif project in roots:
-            groups = [project if root == project else "" for root in roots]
+        elif current and current in roots:
+            groups = [current if root == current else "" for root in roots]
     pages = list(page_ranges(groups, capacity))
     page_no = next((n for n, (_, end) in enumerate(pages) if index < end), 0)
     start, end = pages[page_no]
@@ -185,14 +195,14 @@ def render_picker(rows, index, query, pending, errors, size, project, by_project
     for i in range(start, end):
         group = groups[i]
         if group is not None and (i == start or group != groups[i - 1]):
-            if group == project:
-                label = "当前项目 · " + (os.path.basename(project) or project)
+            if current and group == current:
+                label = "当前项目 · " + (os.path.basename(current) or current)
             elif by_project:
                 name = os.path.basename(group)
                 label = name if name and project_names.count(name) == 1 else group or "未知项目"
             else:
                 label = "其他项目"
-            body.append(inset + paint(shorten(clean(label), inner, tail=True), "1;36" if group == project else "1"))
+            body.append(inset + paint(shorten(clean(label), inner, tail=True), "1;36" if current and group == current else "1"))
         body.append(table_line(rows[i], i == index))
     if not body:
         message = "正在读取会话…" if pending else "没有匹配的会话"

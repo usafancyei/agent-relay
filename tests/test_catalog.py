@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import json
 import os
 import sqlite3
 import sys
@@ -9,7 +10,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from agent_relay.catalog import Rpc, agy, agy_rows, claude_rows, codex, collect, pages, project_root, recent_sessions, record
+from agent_relay.catalog import (Rpc, agy, agy_rows, claude_rows, codex, collect, pages,
+                                 project_root, recent_sessions, record, session_project)
 from agent_relay.cli import launch_directory
 
 
@@ -192,3 +194,53 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
                              ["current", "x5", "x4", "nested", "x3", "x2", "x1"])
             self.assertEqual([r["id"] for r in recent_sessions(rows, str(sub), by_project=True)],
                              ["current", "x5", "x4", "x3", "x2", "x1", "nested"])
+
+    def test_agy_multi_workspace_matches_any_workspace_for_priority_and_grouping(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, AGENT_RELAY_AGY_DIR=tmp):
+            root = Path(tmp).resolve()
+            alpha = root / "alpha"
+            beta = root / "beta"
+            beta_sub = beta / "src"
+            gamma = root / "gamma"
+            for repo in (alpha, beta):
+                (repo / ".git").mkdir(parents=True)
+            beta_sub.mkdir(parents=True)
+            gamma.mkdir()
+            saved = root / "conversations"
+            saved.mkdir()
+            with contextlib.closing(sqlite3.connect(root / "conversation_summaries.db")) as db:
+                db.executescript(Path(__file__).with_name("agy_index.sql").read_text())
+                uris = json.dumps([
+                    "https://example.invalid/ignored",
+                    alpha.as_uri(),
+                    alpha.as_uri(),
+                    beta_sub.as_uri(),
+                ])
+                db.execute("INSERT INTO conversation_summaries VALUES ('multi', '审计', ?, ?, 3, '')",
+                           (uris, "2026-12-03 10:00:00+08:00"))
+                db.commit()
+            for name in ("agy-ref.db", "multi.db"):
+                (saved / name).touch()
+
+            loaded = {row["id"]: row for row in agy_rows()}
+            multi = loaded["multi"]
+            self.assertEqual(multi["project"], str(alpha))
+            self.assertEqual(multi["projects"], [str(alpha), str(beta_sub)])
+            self.assertEqual(session_project(multi, str(beta)), str(beta_sub))
+            self.assertEqual(session_project(multi, str(alpha)), str(alpha))
+            self.assertEqual(session_project(multi, str(gamma)), str(alpha))
+
+            rows = [
+                multi,
+                record("claude", "beta-claude", "修复", str(beta), "2026-12-03T10:05:00+08:00"),
+                record("codex", "gamma-codex", "其他", str(gamma), "2026-12-03T10:04:00+08:00"),
+                record("codex", "alpha-codex", "主仓", str(alpha), "2026-12-03T09:00:00+08:00"),
+            ]
+            self.assertEqual([r["id"] for r in recent_sessions(rows, str(beta))],
+                             ["beta-claude", "multi", "gamma-codex", "alpha-codex"])
+            self.assertEqual([r["id"] for r in recent_sessions(rows, str(beta_sub), by_project=True)],
+                             ["beta-claude", "multi", "gamma-codex", "alpha-codex"])
+            self.assertEqual([r["id"] for r in recent_sessions(rows, str(alpha))],
+                             ["multi", "alpha-codex", "beta-claude", "gamma-codex"])
+            self.assertEqual([r["id"] for r in recent_sessions(rows, str(gamma), by_project=True)],
+                             ["gamma-codex", "beta-claude", "multi", "alpha-codex"])
