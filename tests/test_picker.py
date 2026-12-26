@@ -14,6 +14,9 @@ from agent_relay.view import clip, shorten, width_of
 
 class PickerTests(unittest.TestCase):
     def setUp(self):
+        files = patch("agent_relay.picker.gemini_rows", return_value=[])
+        files.start()
+        self.addCleanup(files.stop)
         self.sessions = SessionList("fixture")
         self.picker = Picker(self.sessions)
         self.identifier = "12345678-1234-1234-1234-123456789abc"

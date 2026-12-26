@@ -66,6 +66,10 @@ source "/path/to/agent-relay/shell/agent-relay.zsh"
 
 ---
 
+## Gemini 网页审计
+
+在 SSH 主机上按 `空格 + #`，搜索 `gemini`，回车插入本机报告 UUID。每次打开都会重新检查 `~/codexLib/gemini-sessions/` 中最近的 5 份协作记录，只读取首行元数据。用 `agent-relay list --source gemini --summary` 核对数量。只有网页侧主动回传的报告会出现。这个来源不启动 CLI，不连接网络，也不参与终端轮换。
+
 ## 快捷键速查
 
 | 场景 | 按键 / 输入 | 作用 |
@@ -204,13 +208,14 @@ ssh user@mac '~/agent-relay/agent-relay list'
 | --- | --- | --- |
 | **Codex** | `codex app-server` 的 `thread/list` 分别返回最近的活动和归档会话，合并取最新 5 条 | [App Server 文档](https://developers.openai.com/codex/app-server/) |
 | **Claude Code** | 按会话文件修改时间从新到旧，使用项目固定版本的 Claude Agent SDK 读取元数据，凑齐 5 条有效会话即停止 | [Agent SDK 文档](https://code.claude.com/docs/en/agent-sdk/python#list_sessions) |
+| **Gemini Web** | 每次打开从本机 `~/codexLib/gemini-sessions/` 读取报告首行元数据。只能引用，不能切换为 CLI | — |
 | **agy** | 只读查询本机 `~/.gemini/antigravity-cli/conversation_summaries.db`，并按 `conversations/` 下的已保存文件核对 ID。无标题会话仍可搜索和选择 | — |
 
 首次按 `空格 + #` 时，三个来源并行读取，先返回的会话即可选择。关闭列表后，本轮读取继续完成。自本轮读取结束起，30 秒内再次打开会直接使用该窗口的结果，之后打开时会先显示已有结果并在后台刷新。某个来源刷新失败时，列表会提示原因并保留该来源已有的结果。如果读取进程未能启动，下次打开即可重试。窗口退出时释放缓存。
 
 agy 列表读取全程在本机完成，无需启动 `agy acp`。使用自定义数据目录时，可将 `AGENT_RELAY_AGY_DIR` 设为包含上述索引和 `conversations/` 的目录。索引缺失或格式不兼容时，选择器会显示该来源的错误。
 
-- **数量与排序**：选择器和 `list` 分别取 Codex、Claude、agy 最近更新的 **5 条**，合计最多 **15 条**。关键词搜索、当前项目优先和项目分组都在这批会话内生效。`list --summary` 用于显式统计各来源的全部会话。
+- **数量与排序**：选择器和 `list` 分别取 Codex、Claude、agy、Gemini Web 最近更新的 **5 条**，合计最多 **20 条**。关键词搜索、当前项目优先和项目分组都在这批会话内生效。`list --summary` 用于显式统计各来源的全部会话。
 - **项目归组**：Git 仓库按最近的 `.git` 根目录识别（在同一仓库的不同子目录启动都会归为同一项目）；普通目录按解析符号链接后的完整路径识别；Codex 指定 `-C` 或 `--cd` 时以指定目录为准。
 - **容错与安全**：某个来源未安装或读取失败时，列表底部会提示原因，不影响其余来源正常选择。列表默认隐藏会话 ID，元数据仅通过本地管道传递，按 `Enter` 时校验 ID 格式后仅写回发起选择的 PTY。
 

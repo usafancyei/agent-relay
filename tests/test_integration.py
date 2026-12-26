@@ -15,6 +15,7 @@ import tempfile
 import termios
 import time
 import unittest
+import uuid
 from pathlib import Path
 
 from agent_relay.cli import ROOT, SOURCES
@@ -129,7 +130,7 @@ class IntegrationTests(unittest.TestCase):
             path = self.path / source
             path.write_text(CLI)
             path.chmod(0o755)
-        self.env = dict(os.environ, PATH=str(self.path) + os.pathsep + os.environ["PATH"])
+        self.env = dict(os.environ, HOME=str(self.path), PATH=str(self.path) + os.pathsep + os.environ["PATH"])
         self.env.pop("AGENT_RELAY_TRIGGER", None)
         directory = self.path / "agy-data"
         (directory / "conversations").mkdir(parents=True)
@@ -196,7 +197,7 @@ class IntegrationTests(unittest.TestCase):
         self.assertIn("双工作区", lines[1])
         self.assertEqual(lines[1].split("\t")[3], str(secondary))
 
-    def session(self, source, selection, cancel=False, idle_control=False, after_escape=b"", reopen=False):
+    def session(self, source, selection, cancel=False, idle_control=False, after_escape=b"", reopen=False, report=None):
         master, slave = pty.openpty()
         termios.tcsetwinsize(slave, (24, 80))
         proc = subprocess.Popen(self.command(source), stdin=slave, stdout=slave, stderr=slave,
@@ -228,7 +229,7 @@ class IntegrationTests(unittest.TestCase):
                 if b"READY" in data and not opened:
                     os.write(master, "前后".encode() + b"\x1b[D# #")
                     opened = True
-                if "4 个会话".encode() in data and not selected:
+                if ("5 个会话" if report else "4 个会话").encode() in data and not selected:
                     if cancel:
                         os.write(master, b"no-such-session\x1b" + after_escape)
                     elif idle_control:
@@ -236,14 +237,14 @@ class IntegrationTests(unittest.TestCase):
                     else:
                         # Exercise both views through the actual terminal input path.
                         toggle = b"\t" if source == selection else b""
-                        pick = selection.encode() + b"-ref\r"
+                        pick = b"gemini\r" if report else selection.encode() + b"-ref\r"
                         os.write(master, toggle + pick + (b" #" + pick if reopen else b"") + b"@\x04")
                     selected = True
                 if cancel and selected and not continued and data.count(b"READY") == 2:
                     os.write(master, b"@\x1b[200~ #paste\x1b[201~\x04")
                     continued = True
             expected = "前后".encode() + b"\x1b[D# "
-            selected_id = selection.encode() + b"-ref"
+            selected_id = report.encode() if report else selection.encode() + b"-ref"
             expected += (b"#" + after_escape + b"@ #paste" if cancel else
                          b" ".join([selected_id] * (2 if reopen else 1)) + b"@")
             self.assertIn(b"GOT:" + expected.hex().encode() + b":END", data)
@@ -256,6 +257,16 @@ class IntegrationTests(unittest.TestCase):
             if proc.poll() is None:
                 proc.send_signal(signal.SIGTERM)
                 proc.wait(timeout=3)
+
+    def test_gemini_in_codex_and_agy_drafts(self):
+        directory = self.path / "codexLib/gemini-sessions"
+        directory.mkdir(parents=True)
+        cid = str(uuid.uuid4())
+        gid = str(uuid.uuid5(uuid.NAMESPACE_URL, "gemini-review:" + cid))
+        header = dict(version=1, codex_id=cid, id=gid, updated=50, title="本机审计", project="/demo", round=1)
+        (directory / (gid + ".jsonl")).write_text(json.dumps(header) + "\n")
+        for source in ("codex", "agy"):
+            self.session(source, "gemini", report=gid, reopen=True)
 
     def test_nine_pairs_in_independent_terminals(self):
         # Open all three clients together so a selection sent to the wrong

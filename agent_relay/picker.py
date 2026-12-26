@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 
-from .catalog import SAFE_ID, SOURCES, clean, project_root, recent_sessions, session_projects
+from .catalog import SAFE_ID, SOURCES, clean, gemini_rows, project_root, recent_sessions, session_projects
 from .keys import END, START, key_transition, navigation_key, reported_key
 from .view import LABEL, clip, render_picker
 
@@ -114,10 +114,25 @@ class SessionList:
         self.buffer.clear()
         self.unseen = {source: set() for source in SOURCES}
         for source, identifier in self.rows:
-            self.unseen[source].add(identifier)
+            if source in self.unseen:
+                self.unseen[source].add(identifier)
 
     def open_picker(self):
-        self.refresh()
+        # Gemini is a local file source, not a launchable CLI. Bypass the CLI cache.
+        try:
+            reports = gemini_rows()
+        except OSError:
+            self.errors["gemini"] = "本地审计目录不可读"
+        else:
+            self.errors.pop("gemini", None)
+            self.rows = {k: row for k, row in self.rows.items() if k[0] != "gemini"}
+            self.rows.update({("gemini", row["id"]): row for row in reports})
+        gemini_error = self.errors.get("gemini")
+        try:
+            self.refresh()
+        finally:
+            if gemini_error:
+                self.errors["gemini"] = gemini_error
         return Picker(self)
 
     def fileno(self):
@@ -281,5 +296,5 @@ class Picker:
     def render(self, size):
         frame, self.page_up, self.page_down = render_picker(
             self.matches, self.index, self.query, self.sessions.pending, self.sessions.errors,
-            size, self.project, self.by_project)
+            size, self.project, self.by_project, has_sessions=bool(self.sessions.rows))
         return frame

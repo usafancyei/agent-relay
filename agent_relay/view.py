@@ -4,10 +4,10 @@ import os
 import unicodedata
 from datetime import datetime
 
-from .catalog import clean, display_title, project_root, session_project, session_projects
+from .catalog import SOURCES, clean, display_title, project_root, session_project, session_projects
 
-LABEL = {"codex": "Codex", "claude": "Claude Code", "agy": "agy"}
-SOURCE_COLOR = {"codex": "36", "claude": "33", "agy": "35"}
+LABEL = {"codex": "Codex", "claude": "Claude Code", "agy": "agy", "gemini": "Gemini Web"}
+SOURCE_COLOR = {"codex": "36", "claude": "33", "agy": "35", "gemini": "34"}
 
 
 def cell_width(ch):
@@ -68,7 +68,7 @@ def page_ranges(groups, capacity):
     yield start, len(groups)
 
 
-def render_picker(rows, index, query, pending, errors, size, project, by_project):
+def render_picker(rows, index, query, pending, errors, size, project, by_project, *, has_sessions=False):
     height, width = (max(1, n) for n in size)
     margin = 2 if width >= 16 else 0
     inner = width - 2 * margin
@@ -112,8 +112,8 @@ def render_picker(rows, index, query, pending, errors, size, project, by_project
             return inset + clip("›" + display_title(row) if selected else
                                 ("标题" if heading else display_title(row)), inner)
         source = "来源" if heading else LABEL[row["source"]]
-        if not heading and source_width < 11 and row["source"] == "claude":
-            source = "Claude"
+        if not heading and source_width < 11:
+            source = source.split()[0]
         title = "会话标题" if heading else display_title(row)
         cells = []
         if source_width:
@@ -208,7 +208,7 @@ def render_picker(rows, index, query, pending, errors, size, project, by_project
         message = "正在读取会话…" if pending else "没有匹配的会话"
         if errors and not notice_count:
             message = notices[0]
-        elif len(errors) == len(LABEL):
+        elif not has_sessions and set(SOURCES) <= errors.keys():
             message = "会话来源均读取失败"
         body.append(inset + paint(shorten(message, inner), "2"))
     if show_keys:

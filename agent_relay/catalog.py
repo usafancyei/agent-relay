@@ -7,6 +7,7 @@ import os
 import re
 import sqlite3
 import stat
+import uuid
 from collections import defaultdict
 from datetime import datetime
 from functools import lru_cache
@@ -359,7 +360,50 @@ async def claude(limit=DISPLAY_LIMIT_PER_SOURCE):
     yield await asyncio.to_thread(claude_rows, limit)
 
 
-PROVIDERS = {"codex": codex, "agy": agy, "claude": claude}
+def gemini_rows(limit=DISPLAY_LIMIT_PER_SOURCE):
+    """Only read header lines from local review files, never browser or MCP state."""
+    directory = Path.home() / "codexLib/gemini-sessions"
+    try:
+        if not stat.S_ISDIR(directory.lstat().st_mode):
+            raise OSError("本地审计目录无效")
+        # glob 在部分 Python 版本会吞掉 PermissionError，无法区分无报告和不可读。
+        with os.scandir(directory) as entries:
+            reports = [Path(entry.path) for entry in entries if entry.name.endswith(".jsonl")]
+    except FileNotFoundError:
+        return []
+    files = []
+    for path in reports:
+        try:
+            info = path.lstat()
+            if stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and str(uuid.UUID(path.stem)) == path.stem:
+                files.append((info.st_mtime_ns, path))
+        except (OSError, ValueError):
+            continue
+    rows = []
+    for _, path in sorted(files, reverse=True):
+        try:
+            with path.open("rb") as stream:
+                meta = json.loads(stream.readline(8192))
+            cid = str(uuid.UUID(str(meta["codex_id"])))
+            if (meta["version"] != 1 or meta["id"] != path.stem or
+                    str(uuid.uuid5(uuid.NAMESPACE_URL, "gemini-review:" + cid)) != path.stem or
+                    type(meta["round"]) is not int or meta["round"] < 1):
+                continue
+            label = "初审" if meta["round"] == 1 else f"复审 · 第 {meta['round']} 轮"
+            rows.append(record("gemini", path.stem, f"{label} · {clean(meta['title'])} · {cid[:8]}",
+                               meta["project"], meta["updated"]))
+        except (KeyError, OSError, TypeError, ValueError):
+            continue
+        if limit and len(rows) >= limit:
+            break
+    return rows
+
+
+async def gemini(limit=DISPLAY_LIMIT_PER_SOURCE):
+    yield await asyncio.to_thread(gemini_rows, limit)
+
+
+PROVIDERS = {"codex": codex, "agy": agy, "claude": claude, "gemini": gemini}
 
 
 async def collect(sources, emit, *, limit=DISPLAY_LIMIT_PER_SOURCE):

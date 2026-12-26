@@ -1,5 +1,7 @@
 # agent-relay
 
+Gemini Web reviews appear in the Space + # picker from local metadata under `~/codexLib/gemini-sessions/` on the terminal host. Search for `gemini` and press Enter to insert the report UUID. This file source refreshes on each opening and does not start a CLI or connect to MCP. Use `agent-relay list --source gemini --summary` to check its count.
+
 [中文](README.md) | English
 
 Reference past sessions across **Codex CLI**, **Claude Code**, and **agy CLI**, and switch seamlessly between multiple live CLIs within a single terminal window.
@@ -204,13 +206,14 @@ ssh user@mac '~/agent-relay/agent-relay list'
 | --- | --- | --- |
 | **Codex** | Queries `thread/list` via `codex app-server` for recent active and archived threads, then merges the 5 most recent | [App Server Docs](https://developers.openai.com/codex/app-server/) |
 | **Claude Code** | Scans session files from newest to oldest by modification time using the pinned Claude Agent SDK, stopping once 5 valid sessions are collected | [Agent SDK Docs](https://code.claude.com/docs/en/agent-sdk/python#list_sessions) |
+| **Gemini Web** | Local headers in `~/codexLib/gemini-sessions/`, refreshed every time the picker opens. Available for references only | — |
 | **agy** | Performs a read-only query against local `~/.gemini/antigravity-cli/conversation_summaries.db` and verifies IDs against saved files under `conversations/`. Untitled sessions remain searchable and selectable | — |
 
 On the first `Space + #`, all three sources are queried in parallel so results from faster sources become selectable immediately. Closing the picker allows the in-flight fetch to finish. Reopening within 30 seconds of completion reuses that window's cached results; reopening after 30 seconds displays the cached results immediately while refreshing in the background. If a source fails to refresh, the picker reports the reason and retains that source's previous results. If a reader process fails to start, the next open retries automatically. The cache is released when the window exits.
 
 Listing `agy` sessions runs entirely locally without launching `agy acp`. To point at a custom data directory, set `AGENT_RELAY_AGY_DIR` to the directory containing the index database and `conversations/`. If the index is missing or uses an incompatible schema, the picker displays an error for that source.
 
-- **Limit and ordering**: Both the picker and `list` take the **5 most recently updated** sessions from each of Codex, Claude, and agy—up to **15 sessions** total. Keyword filtering, current-project prioritization, and project grouping all operate within this set. Use `list --summary` to count all sessions per source.
+- **Limit and ordering**: Both the picker and `list` take the **5 most recently updated** sessions from each of Codex, Claude, agy, and Gemini Web, up to **20 sessions** total. Keyword filtering, current-project prioritization, and project grouping all operate within this set. Use `list --summary` to count all sessions per source.
 - **Project grouping**: Git repositories are grouped by their nearest `.git` root (launching from different subdirectories of the same repo maps to one project); non-Git directories use their symlink-resolved absolute path; when Codex is launched with `-C` or `--cd`, that target directory is used.
 - **Fault tolerance and safety**: If a source is not installed or fails to load, the reason appears near the bottom of the list without blocking other sources. Session IDs are hidden in the list UI, metadata travels only over local pipes, and on `Enter` the ID format is validated before writing exclusively back to the originating PTY.
 

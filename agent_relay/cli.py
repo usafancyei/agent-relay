@@ -7,7 +7,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from .catalog import (DISPLAY_LIMIT_PER_SOURCE, SOURCES, clean, collect, display_title,
+from .catalog import (DISPLAY_LIMIT_PER_SOURCE, PROVIDERS, SOURCES, clean, collect, display_title,
                       project_root, recent_sessions, session_project)
 from .picker import SessionList
 from .terminal import run_pty
@@ -151,11 +151,11 @@ def main():
     run.add_argument("source", choices=SOURCES)
     run.add_argument("args", nargs=argparse.REMAINDER)
     ls = subs.add_parser("list", help="列出本机会话")
-    ls.add_argument("--source", choices=SOURCES)
+    ls.add_argument("--source", choices=PROVIDERS)
     view = ls.add_mutually_exclusive_group()
     view.add_argument("--summary", action="store_true", help="仅显示每个来源的会话数")
     view.add_argument("--by-project", action="store_true", help="按项目分组，再按更新时间排列")
     args = parser.parse_args()
     if args.command == "run":
         return launch(args.source, args.args)
-    return listing((args.source,) if args.source else SOURCES, False, args.summary, args.by_project)
+    return listing((args.source,) if args.source else PROVIDERS, False, args.summary, args.by_project)
