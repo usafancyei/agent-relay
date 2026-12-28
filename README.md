@@ -66,9 +66,9 @@ source "/path/to/agent-relay/shell/agent-relay.zsh"
 
 ---
 
-## Gemini 网页审计
+## Gemini 网页对话与审计
 
-在 SSH 主机上按 `空格 + #`，搜索 `gemini`，回车插入本机报告 UUID。每次打开都会重新检查 `~/codexLib/gemini-sessions/` 中最近的 5 份协作记录，只读取首行元数据。用 `agent-relay list --source gemini --summary` 核对数量。只有网页侧主动回传的报告会出现。这个来源不启动 CLI，不连接网络，也不参与终端轮换。
+在 SSH 主机上按 `空格 + #`，搜索 `gemini`，回车插入本机会话 UUID。普通对话在网页说“把这次对话写回 Mac”，后续回传沿用同一 ID。审计仍显示初审或复审。每次打开都会重新检查 `~/codexLib/gemini-sessions/` 中最近的 5 份协作记录，只读取首行元数据。用 `agent-relay list --source gemini --summary` 核对数量。只显示主动回传的对话或审计报告。这个来源不启动 CLI，不连接网络，也不参与终端轮换。
 
 ## 快捷键速查
 
@@ -208,7 +208,7 @@ ssh user@mac '~/agent-relay/agent-relay list'
 | --- | --- | --- |
 | **Codex** | `codex app-server` 的 `thread/list` 分别返回最近的活动和归档会话，合并取最新 5 条 | [App Server 文档](https://developers.openai.com/codex/app-server/) |
 | **Claude Code** | 按会话文件修改时间从新到旧，使用项目固定版本的 Claude Agent SDK 读取元数据，凑齐 5 条有效会话即停止 | [Agent SDK 文档](https://code.claude.com/docs/en/agent-sdk/python#list_sessions) |
-| **Gemini Web** | 每次打开从本机 `~/codexLib/gemini-sessions/` 读取报告首行元数据。只能引用，不能切换为 CLI | — |
+| **Gemini Web** | 每次打开从本机 `~/codexLib/gemini-sessions/` 读取会话首行元数据。只能引用，不能切换为 CLI | — |
 | **agy** | 只读查询本机 `~/.gemini/antigravity-cli/conversation_summaries.db`，并按 `conversations/` 下的已保存文件核对 ID。无标题会话仍可搜索和选择 | — |
 
 首次按 `空格 + #` 时，三个来源并行读取，先返回的会话即可选择。关闭列表后，本轮读取继续完成。自本轮读取结束起，30 秒内再次打开会直接使用该窗口的结果，之后打开时会先显示已有结果并在后台刷新。某个来源刷新失败时，列表会提示原因并保留该来源已有的结果。如果读取进程未能启动，下次打开即可重试。窗口退出时释放缓存。

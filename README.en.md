@@ -1,6 +1,6 @@
 # agent-relay
 
-Gemini Web reviews appear in the Space + # picker from local metadata under `~/codexLib/gemini-sessions/` on the terminal host. Search for `gemini` and press Enter to insert the report UUID. This file source refreshes on each opening and does not start a CLI or connect to MCP. Use `agent-relay list --source gemini --summary` to check its count.
+Gemini Web conversations and reviews shared with the Mac appear in the Space + # picker from local metadata under `~/codexLib/gemini-sessions/` on the terminal host. Search for `gemini` and press Enter to insert the local session UUID. This file source refreshes on each opening and does not start a CLI or connect to MCP. Use `agent-relay list --source gemini --summary` to check its count.
 
 [中文](README.md) | English
 

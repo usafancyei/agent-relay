@@ -361,11 +361,11 @@ async def claude(limit=DISPLAY_LIMIT_PER_SOURCE):
 
 
 def gemini_rows(limit=DISPLAY_LIMIT_PER_SOURCE):
-    """Only read header lines from local review files, never browser or MCP state."""
+    """Only read header lines from local Gemini files, never browser or MCP state."""
     directory = Path.home() / "codexLib/gemini-sessions"
     try:
         if not stat.S_ISDIR(directory.lstat().st_mode):
-            raise OSError("本地审计目录无效")
+            raise OSError("本地会话目录无效")
         # glob 在部分 Python 版本会吞掉 PermissionError，无法区分无报告和不可读。
         with os.scandir(directory) as entries:
             reports = [Path(entry.path) for entry in entries if entry.name.endswith(".jsonl")]
@@ -384,14 +384,22 @@ def gemini_rows(limit=DISPLAY_LIMIT_PER_SOURCE):
         try:
             with path.open("rb") as stream:
                 meta = json.loads(stream.readline(8192))
-            cid = str(uuid.UUID(str(meta["codex_id"])))
-            if (meta["version"] != 1 or meta["id"] != path.stem or
-                    str(uuid.uuid5(uuid.NAMESPACE_URL, "gemini-review:" + cid)) != path.stem or
-                    type(meta["round"]) is not int or meta["round"] < 1):
+            if meta["id"] != path.stem or type(meta["round"]) is not int or meta["round"] < 1:
                 continue
-            label = "初审" if meta["round"] == 1 else f"复审 · 第 {meta['round']} 轮"
-            rows.append(record("gemini", path.stem, f"{label} · {clean(meta['title'])} · {cid[:8]}",
-                               meta["project"], meta["updated"]))
+            if meta["version"] == 1:
+                cid = str(uuid.UUID(str(meta["codex_id"])))
+                if str(uuid.uuid5(uuid.NAMESPACE_URL, "gemini-review:" + cid)) != path.stem:
+                    continue
+                label = "初审" if meta["round"] == 1 else f"复审 · 第 {meta['round']} 轮"
+                short_id = cid[:8]
+            elif (meta["version"] == 2 and meta["kind"] == "conversation" and "codex_id" not in meta
+                  and uuid.UUID(path.stem).version == 4):
+                label = f"对话 · 第 {meta['round']} 轮"
+                short_id = path.stem[:8]
+            else:
+                continue
+            rows.append(record("gemini", path.stem, f"{label} · {clean(meta.get('title')) or 'Gemini'} · {short_id}",
+                               meta.get("project"), meta.get("updated")))
         except (KeyError, OSError, TypeError, ValueError):
             continue
         if limit and len(rows) >= limit:

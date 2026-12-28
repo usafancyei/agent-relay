@@ -31,7 +31,8 @@ class ImmediatePicker:
 
 
 class TerminalTests(unittest.TestCase):
-    def test_loader_start_failure_retries_and_preserves_cached_choices_or_draft(self):
+    @patch("agent_relay.picker.gemini_rows", return_value=[])
+    def test_loader_start_failure_retries_and_preserves_cached_choices_or_draft(self, _gemini):
         for cached in (False, True):
             with self.subTest(cached=cached), \
                  patch("agent_relay.terminal.termios.tcgetwinsize", return_value=(24, 80)), \
@@ -58,7 +59,8 @@ class TerminalTests(unittest.TestCase):
                 self.assertIsInstance(terminal.picker, Picker)
                 self.assertFalse(sessions.errors)
 
-    def test_picker_keys_and_refresh_in_same_poll(self):
+    @patch("agent_relay.picker.gemini_rows", return_value=[])
+    def test_picker_keys_and_refresh_in_same_poll(self, _gemini):
         for keys, removed, expected in [(b"\r", False, b"shown"), (b"\x1b[B\r", False, b"second"),
                                         (b"added\r", False, b"added"), (b"\r", True, b"")]:
             with self.subTest(keys=keys, removed=removed), \

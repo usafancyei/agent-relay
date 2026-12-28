@@ -25,6 +25,28 @@ class GeminiPickerTest(unittest.TestCase):
             sessions.open_picker()
             self.assertNotIn("gemini", sessions.errors)
 
+    def test_conversation_has_no_codex_and_inserts_its_own_id(self):
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, HOME=home):
+            directory = Path(home, "codexLib/gemini-sessions")
+            directory.mkdir(parents=True)
+            gid = str(uuid.uuid4())
+            path = directory / (gid + ".jsonl")
+            meta = dict(id=gid, version=2, kind="conversation", round=2, title="今晚纪要",
+                        project="", updated="2026-12-28T21:11:00+08:00")
+            path.write_text(json.dumps(meta) + "\nPRIVATE_BODY\n")
+            sessions = SessionList("unused", home)
+            sessions.refresh_after = float("inf")
+            picker = sessions.open_picker()
+            picker.input("纪要".encode())
+            self.assertEqual(len(picker.matches), 1)
+            self.assertIn("对话 · 第 2 轮", picker.matches[0]["title"])
+            self.assertNotIn("PRIVATE_BODY", str(picker.matches))
+            self.assertEqual(picker.input(b"\r"), (gid.encode(), b""))
+            for bad in (dict(meta, version=1), dict(meta, codex_id=gid), dict(meta, kind="review"),
+                        dict(meta, id=str(uuid.uuid4()))):
+                path.write_text(json.dumps(bad) + "\n")
+                self.assertEqual(gemini_rows(), [])
+
     def test_new_review_visible_during_cache_and_only_uuid_inserted(self):
         with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, HOME=home):
             sessions = SessionList("unused", home)

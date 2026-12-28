@@ -122,7 +122,7 @@ class SessionList:
         try:
             reports = gemini_rows()
         except OSError:
-            self.errors["gemini"] = "本地审计目录不可读"
+            self.errors["gemini"] = "本地会话目录不可读"
         else:
             self.errors.pop("gemini", None)
             self.rows = {k: row for k, row in self.rows.items() if k[0] != "gemini"}
